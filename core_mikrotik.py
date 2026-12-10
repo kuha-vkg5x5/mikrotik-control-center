@@ -2,6 +2,7 @@ import os
 import time
 import threading
 import ipaddress
+import re
 import paramiko
 from jinja2 import Template
 from librouteros import connect
@@ -12,6 +13,24 @@ def validate_ip(value: str) -> str:
         return str(ipaddress.ip_address(value.strip()))
     except ValueError:
         raise ValueError(f"Некоректна IP-адреса: {value!r}")
+
+
+BACKUP_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,50}")
+
+
+def build_backup_name(host, custom_name="", add_timestamp=True, now=None):
+    """Формує базову назву бекапу (без розширення).
+
+    Порожня назва дає стандартну mt_<host>_<дата>. Власна назва може містити лише
+    латинські літери, цифри, '_' та '-' (до 50 символів): вона потрапляє в команду для роутера.
+    """
+    custom_name = (custom_name or "").strip()
+    stamp = time.strftime("%Y%m%d_%H%M%S", now or time.localtime())
+    if not custom_name:
+        return f"mt_{host}_{stamp}"
+    if not BACKUP_NAME_RE.fullmatch(custom_name):
+        raise ValueError("Назва бекапу: лише латинські літери, цифри, _ та - (до 50 символів).")
+    return f"{custom_name}_{stamp}" if add_timestamp else custom_name
 
 
 class MikroTikManager:
@@ -198,9 +217,12 @@ class MikroTikManager:
         with self.lock:
             self.api.path('queue', 'simple').add(name=name, target=target_ip, **{"max-limit": max_limit})
 
-    def create_and_download_backup(self, save_dir="backups"):
+    def create_and_download_backup(self, save_dir="backups", name=None, add_timestamp=True):
+        base_name = build_backup_name(self.host, name, add_timestamp)
         os.makedirs(save_dir, exist_ok=True)
-        base_name = f"mt_{self.host}_{time.strftime('%Y%m%d_%H%M%S')}"
+        for ext in (".backup", ".rsc"):
+            if os.path.exists(os.path.join(save_dir, base_name + ext)):
+                raise FileExistsError(f"Файл {base_name}{ext} уже є в папці {save_dir}. Оберіть іншу назву.")
         ssh = self._get_ssh_client()
         try:
             ssh.exec_command(f"/system backup save name={base_name}")
