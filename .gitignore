@@ -18,3 +18,4 @@ venv/
 .vscode/
 .idea/
 fw_history_*.json
+installer_output/

@@ -1,4 +1,4 @@
-import time, threading
+import os, sys, time, threading
 from collections import deque
 import customtkinter as ctk
 from tkinter import filedialog
@@ -22,6 +22,7 @@ from topology_view import TopologyView
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
 from fonts import apply_default_font, ui_font
+from app_paths import migrate_legacy
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -274,7 +275,7 @@ class FullMikroTikApp(ctk.CTk):
         self.q_btn = ctk.CTkButton(q_row, text="Обмежити швидкість", width=160, command=self.run_queue)
         self.q_btn.pack(side="left", padx=5)
 
-        ctk.CTkLabel(self.tab_bkp, text="Створює .backup та .rsc на роутері, завантажує в папку /backups і видаляє з роутера.").pack(pady=15)
+        ctk.CTkLabel(self.tab_bkp, text="Створює .backup та .rsc на роутері, завантажує в папку backups (у даних програми) і видаляє з роутера.").pack(pady=15)
         name_row = ctk.CTkFrame(self.tab_bkp, fg_color="transparent")
         name_row.pack(pady=6)
         self.bkp_name = ctk.CTkEntry(name_row, placeholder_text="Назва (для .backup і .rsc)", width=260)
@@ -781,6 +782,10 @@ class FullMikroTikApp(ctk.CTk):
 
 
 if __name__ == "__main__":
+    # Підхоплюємо дані зі старих версій (файли поруч із програмою)
+    migrate_legacy(os.getcwd())
+    if getattr(sys, "frozen", False):
+        migrate_legacy(os.path.dirname(sys.executable))
     if check_login():
         app = FullMikroTikApp()
         app.mainloop()

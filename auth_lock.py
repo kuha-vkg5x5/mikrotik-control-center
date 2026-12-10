@@ -7,7 +7,9 @@ from ui_style import round_widgets
 from ui_theme import DARK, LIGHT, VIOLET, VIOLET_HOVER, BAD
 from fonts import apply_default_font, ui_font
 
-LOCK_FILE = "app_lock.json"
+from app_paths import data_path
+
+LOCK_FILE = data_path("app_lock.json")
 
 def _hash_password(password: str, salt: str) -> str:
     return hashlib.sha256((salt + password).encode("utf-8")).hexdigest()

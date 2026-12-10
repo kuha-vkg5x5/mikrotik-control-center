@@ -9,6 +9,7 @@ from librouteros import connect
 from router_info import parse_router_info
 from netmodel import build_device_list, enrich_devices
 from tunnels import build_tunnel_rows
+from app_paths import data_path
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -195,12 +196,13 @@ class MikroTikManager:
     def deploy_template(self, template_path, context_vars):
         with open(template_path, "r", encoding="utf-8") as f:
             rendered = Template(f.read()).render(**context_vars)
-        with open("temp_deploy.rsc", "w", encoding="utf-8") as f:
+        temp_rsc = data_path("temp_deploy.rsc")
+        with open(temp_rsc, "w", encoding="utf-8") as f:
             f.write(rendered)
         ssh = self._get_ssh_client()
         try:
             sftp = ssh.open_sftp()
-            sftp.put("temp_deploy.rsc", "auto_deploy.rsc")
+            sftp.put(temp_rsc, "auto_deploy.rsc")
             sftp.close()
             _, stdout, _ = ssh.exec_command("/import file-name=auto_deploy.rsc")
             out = stdout.read().decode("utf-8", errors="ignore")
@@ -208,8 +210,8 @@ class MikroTikManager:
             return out
         finally:
             ssh.close()
-            if os.path.exists("temp_deploy.rsc"):
-                os.remove("temp_deploy.rsc")
+            if os.path.exists(temp_rsc):
+                os.remove(temp_rsc)
 
     def add_firewall_block(self, ip_address, comment="Blocked via Python"):
         ip_address = validate_ip(ip_address)
@@ -224,7 +226,8 @@ class MikroTikManager:
         with self.lock:
             self.api.path('queue', 'simple').add(name=name, target=target_ip, **{"max-limit": max_limit})
 
-    def create_and_download_backup(self, save_dir="backups", name=None, add_timestamp=True):
+    def create_and_download_backup(self, save_dir=None, name=None, add_timestamp=True):
+        save_dir = save_dir or data_path("backups")
         base_name = build_backup_name(self.host, name, add_timestamp)
         os.makedirs(save_dir, exist_ok=True)
         for ext in (".backup", ".rsc"):

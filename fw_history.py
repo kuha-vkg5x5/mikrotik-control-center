@@ -8,8 +8,11 @@ MAX_AGE = 7 * 86400         # зберігаємо тиждень
 MAX_POINTS = 20000
 
 
-def history_path(router_name, folder="."):
+def history_path(router_name, folder=None):
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(router_name or "router")).strip("_") or "router"
+    if folder is None:
+        from app_paths import data_dir
+        folder = data_dir()
     return os.path.join(folder, f"fw_history_{safe}.json")
 
 

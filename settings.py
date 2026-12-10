@@ -5,7 +5,9 @@
 import json
 import os
 
-SETTINGS_FILE = "settings.json"
+from app_paths import data_path
+
+SETTINGS_FILE = data_path("settings.json")
 
 DEFAULTS = {
     "host": "192.168.50.1",
