@@ -3,6 +3,7 @@ from tkinter import colorchooser
 
 import customtkinter as ctk
 
+from banner import GradientBanner
 from ui_apply import restyle
 from ui_theme import ACCENT_PRESETS, CUSTOM_ACCENT, DARK, DEFAULT_CUSTOM, LIGHT, accent_pair, get_accent, is_valid_hex
 
@@ -38,9 +39,8 @@ class AppearanceDialog(ctk.CTkToplevel):
 
         card = ctk.CTkFrame(self, corner_radius=24, fg_color=_pair("surface"))
         card.pack(fill="both", expand=True, padx=12, pady=12)
-        ctk.CTkLabel(card, text="Вигляд програми", font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=22, pady=(18, 2))
-        ctk.CTkLabel(card, text="Зміни застосовуються одразу й запам'ятовуються.", font=("Segoe UI", 12),
-                     text_color=_pair("muted")).pack(anchor="w", padx=22, pady=(0, 12))
+        self.banner = GradientBanner(card, "Вигляд програми", "✦", subtitle="Зміни застосовуються одразу й запам'ятовуються")
+        self.banner.pack(fill="x", padx=12, pady=(12, 14))
 
         ctk.CTkLabel(card, text="Тема", font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=22)
         self.theme_btn = ctk.CTkSegmentedButton(card, values=list(THEME_LABELS.values()), command=self._theme_changed)
@@ -81,6 +81,7 @@ class AppearanceDialog(ctk.CTkToplevel):
         restyle(self, accent, hover)
         for btn in (self.pick_btn, self.done_btn):
             btn.configure(fg_color=accent, hover_color=hover)
+        self.banner.redraw()
 
     def _swatch(self, grid, name, color, col):
         btn = ctk.CTkButton(grid, text="", width=36, height=36, corner_radius=18, fg_color=color, hover_color=color,
