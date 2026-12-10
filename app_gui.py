@@ -7,6 +7,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
 from auth_lock import check_login
 from settings import load_settings, save_settings
+from resources import set_window_icon
 from router_info import format_router_summary, format_router_details
 
 ctk.set_appearance_mode("dark")
@@ -18,6 +19,7 @@ NO_ROUTER_TEXT = "Роутер: не підключено"
 class FullMikroTikApp(ctk.CTk):
     def __init__(self):
         super().__init__()
+        set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
         self.geometry("960x730")
         self.settings = load_settings()

@@ -2,6 +2,7 @@ import os
 import json
 import hashlib
 import customtkinter as ctk
+from resources import set_window_icon
 
 LOCK_FILE = "app_lock.json"
 
@@ -11,6 +12,7 @@ def _hash_password(password: str, salt: str) -> str:
 class LoginWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
+        set_window_icon(self)
         self.title("Авторизація — MikroTik Control Center")
         self.geometry("380x250")
         self.resizable(False, False)
