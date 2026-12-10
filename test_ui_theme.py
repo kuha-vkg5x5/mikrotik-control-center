@@ -1,6 +1,6 @@
 import pytest
 
-from ui_theme import ACCENT_COLORS, BAD, GOOD, delta_info, palette
+from ui_theme import ACCENT_COLORS, BAD, GOOD, delta_info, format_count, palette
 
 
 def test_delta_up_is_good():
@@ -34,3 +34,8 @@ def test_palette_modes():
 def test_accents_have_hover_pairs():
     assert "Violet" in ACCENT_COLORS
     assert all(len(v) == 2 for v in ACCENT_COLORS.values())
+
+
+@pytest.mark.parametrize("v,exp", [(0, "0"), (999, "999"), (1234567, "1 234 567"), (12345678, "12.3M"), (None, "-"), ("x", "-"), (-5, "-5")])
+def test_format_count(v, exp):
+    assert format_count(v) == exp

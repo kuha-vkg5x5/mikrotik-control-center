@@ -1,7 +1,7 @@
 """Картки зі статистикою: велике число, стрілка зі зміною та підпис із кольоровою крапкою."""
 import customtkinter as ctk
 
-from ui_theme import delta_info, palette
+from ui_theme import delta_info, format_count, palette
 
 
 class StatCard(ctk.CTkFrame):
@@ -26,7 +26,12 @@ class StatCard(ctk.CTkFrame):
 
     def set_value(self, value, show_delta=True):
         """Показує нове число; стрілка рахується відносно попереднього значення."""
-        text = "-" if value is None else (f"{value:g}" if isinstance(value, (int, float)) else str(value))
+        if value is None:
+            text = "-"
+        elif isinstance(value, int):
+            text = format_count(value)
+        else:
+            text = f"{value:g}" if isinstance(value, float) else str(value)
         self.value_lbl.configure(text=text)
         arrow, pct, color = ("", "", None)
         if show_delta and value is not None:

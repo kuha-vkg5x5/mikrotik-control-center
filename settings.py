@@ -12,6 +12,7 @@ DEFAULTS = {
     "username": "admin",
     "theme": "Dark",
     "accent": "Violet",
+    "wan_names": "WAN, ether1, pppoe-out1",
 }
 
 THEMES = ("Dark", "Light", "System")
@@ -29,6 +30,9 @@ def _clean(raw):
             result[key] = value.strip()
     if raw.get("theme") in THEMES:
         result["theme"] = raw["theme"]
+    wan = raw.get("wan_names")
+    if isinstance(wan, str) and wan.strip():
+        result["wan_names"] = wan.strip()
     if raw.get("accent") in ACCENTS:
         result["accent"] = raw["accent"]
     return result

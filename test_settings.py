@@ -49,7 +49,7 @@ def test_empty_or_wrong_type_host_is_ignored(tmp_path):
 
 def test_save_then_load_roundtrip(tmp_path):
     p = str(tmp_path / "s.json")
-    data = {"host": "10.1.1.1", "username": "root", "theme": "Light", "accent": "Green"}
+    data = {"host": "10.1.1.1", "username": "root", "theme": "Light", "accent": "Green", "wan_names": "ether2"}
     assert save_settings(data, p) is True
     assert load_settings(p) == data
 
@@ -77,3 +77,13 @@ def test_save_leaves_no_temp_file(tmp_path):
     p = tmp_path / "s.json"
     save_settings(DEFAULTS, str(p))
     assert [f.name for f in tmp_path.iterdir()] == ["s.json"]
+
+
+def test_wan_names_default_and_roundtrip(tmp_path):
+    p = str(tmp_path / "s.json")
+    assert load_settings(p)["wan_names"] == DEFAULTS["wan_names"]
+    data = {**DEFAULTS, "wan_names": "ether2, WAN"}
+    assert save_settings(data, p)
+    assert load_settings(p)["wan_names"] == "ether2, WAN"
+    (tmp_path / "s.json").write_text('{"wan_names": 5}', encoding="utf-8")
+    assert load_settings(p)["wan_names"] == DEFAULTS["wan_names"]

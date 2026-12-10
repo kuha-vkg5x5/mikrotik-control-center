@@ -22,8 +22,9 @@ def _pair(key):
 
 
 class ModernDialog(ctk.CTkToplevel):
-    def __init__(self, parent, title, message, kind="info", button_text="OK"):
+    def __init__(self, parent, title, message, kind="info", button_text="OK", cancel_text=None):
         super().__init__(parent)
+        self.result = False
         symbol, color = dialog_style(kind)
         self.title(title)
         self.resizable(False, False)
@@ -44,11 +45,17 @@ class ModernDialog(ctk.CTkToplevel):
         ctk.CTkLabel(card, text=message, justify="left", anchor="w", wraplength=400,
                      font=("Segoe UI", 13), text_color=_pair("muted")).pack(fill="x", padx=22, pady=(6, 14))
 
-        self.ok_btn = ctk.CTkButton(card, text=button_text, width=120, height=34, corner_radius=17,
-                                    fg_color=VIOLET, hover_color=VIOLET_HOVER, command=self.close)
-        self.ok_btn.pack(pady=(0, 18))
+        buttons = ctk.CTkFrame(card, fg_color="transparent")
+        buttons.pack(pady=(0, 18))
+        if cancel_text:
+            ctk.CTkButton(buttons, text=cancel_text, width=120, height=34, corner_radius=17,
+                          fg_color=_pair("surface2"), hover_color=_pair("border"), text_color=_pair("text"),
+                          command=self.close).pack(side="left", padx=6)
+        self.ok_btn = ctk.CTkButton(buttons, text=button_text, width=120, height=34, corner_radius=17,
+                                    fg_color=VIOLET, hover_color=VIOLET_HOVER, command=self._accept)
+        self.ok_btn.pack(side="left", padx=6)
 
-        self.bind("<Return>", lambda e: self.close())
+        self.bind("<Return>", lambda e: self._accept())
         self.bind("<Escape>", lambda e: self.close())
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(10, self._place_and_grab, parent)
@@ -68,6 +75,10 @@ class ModernDialog(ctk.CTkToplevel):
             self.ok_btn.focus_set()
         except Exception:
             pass  # якщо вікно ще не готове, просто працюємо без блокування батьківського
+
+    def _accept(self):
+        self.result = True
+        self.close()
 
     def close(self):
         try:
@@ -94,3 +105,10 @@ def show_warning(parent, title, message, wait=True):
 
 def show_error(parent, title, message, wait=True):
     return _show(parent, title, message, "error", wait)
+
+
+def confirm(parent, title, message, ok_text="Так", cancel_text="Скасувати", kind="warning"):
+    """Запитує підтвердження; повертає True лише якщо натиснуто головну кнопку."""
+    dlg = ModernDialog(parent, title, message, kind, button_text=ok_text, cancel_text=cancel_text)
+    parent.wait_window(dlg)
+    return dlg.result

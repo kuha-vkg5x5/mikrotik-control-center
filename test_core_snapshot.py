@@ -60,3 +60,29 @@ def test_snapshot_without_identity_uses_default_name():
     tables = {("ip", "dhcp-server", "lease"): [], ("ip", "arp"): []}
     snap = make(tables).get_network_snapshot()
     assert snap["router_name"] == "Роутер" and snap["devices"] == []
+
+
+def test_tunnels_snapshot_with_missing_tables():
+    # на RouterOS без WireGuard/L2TP/EoIP таблиць немає: програма не падає
+    assert make({}).get_tunnels_snapshot() == []
+
+
+def test_tunnels_snapshot_collects_all_protocols():
+    tables = {("interface", "wireguard", "peers"): [{"interface": "wg0", "public-key": "K" * 10, "last-handshake": "5s"}],
+              ("ppp", "active"): [{"name": "u1", "service": "l2tp", "caller-id": "1.1.1.1", "uptime": "1m"}],
+              ("interface", "l2tp-client"): [],
+              ("interface", "eoip"): [{"name": "eoip1", "running": True}]}
+    rows = make(tables).get_tunnels_snapshot()
+    assert [r["proto"] for r in rows] == ["WireGuard", "L2TP", "EoIP"]
+
+
+def test_firewall_analytics_missing_tables():
+    data = make({}).get_firewall_analytics()
+    assert data == {"router_name": "router", "rules": [], "address_list": []}
+
+
+def test_firewall_analytics_merges_filter_and_raw():
+    tables = {("ip", "firewall", "filter"): [{"chain": "input"}], ("ip", "firewall", "raw"): [{"chain": "prerouting"}],
+              ("ip", "firewall", "address-list"): [{"list": "x"}], ("system", "identity"): [{"name": "GW"}]}
+    data = make(tables).get_firewall_analytics()
+    assert [r["chain"] for r in data["rules"]] == ["input", "prerouting"] and data["router_name"] == "GW"

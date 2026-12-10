@@ -30,7 +30,8 @@ class ChartPanel(ctk.CTkFrame):
         self.value_labels = {}
         for i, s in enumerate(series):
             cell = ctk.CTkFrame(self.legend, fg_color="transparent")
-            cell.pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 14, 0))
+            cell.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 14, 0))
+            self.legend.columnconfigure(i, weight=1, uniform="legend")
             ctk.CTkLabel(cell, text="▬", text_color=s["color"], font=("Segoe UI", 14, "bold"), width=18).pack(side="left")
             ctk.CTkLabel(cell, text=f"Avg. {s['label']}", font=("Segoe UI", 12), text_color="#8E8EA0").pack(side="left")
             val = ctk.CTkLabel(cell, text="-", font=("Segoe UI", 13, "bold"))
@@ -89,4 +90,8 @@ class ChartPanel(ctk.CTkFrame):
         total = len(timestamps)
         ax.set_xticks([min(i * n / max(total, 1), n - 1) for i, _ in labels])
         ax.set_xticklabels([t for _, t in labels])
+        tick_labels = ax.get_xticklabels()
+        if len(tick_labels) > 1:           # крайні підписи притискаємо до країв, щоб не обрізались
+            tick_labels[0].set_ha("left")
+            tick_labels[-1].set_ha("right")
         self.canvas.draw_idle()

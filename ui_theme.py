@@ -65,3 +65,14 @@ def delta_info(prev, cur, good_when_up=True):
     up = cur > prev
     good = up if good_when_up else not up
     return ("↑" if up else "↓"), f"{pct}%", (GOOD if good else BAD)
+
+
+def format_count(value):
+    """Ціле число для картки: 1 234 567; від 10 млн — 12.3M. None/сміття -> '-'."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return "-"
+    if abs(n) >= 10_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    return f"{n:,}".replace(",", " ")

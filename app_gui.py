@@ -2,9 +2,7 @@ import time, threading
 from collections import deque
 import customtkinter as ctk
 from tkinter import filedialog
-from dialogs import show_info, show_warning
-from matplotlib.figure import Figure
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from dialogs import confirm, show_info, show_warning
 from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
 from auth_lock import check_login
 from settings import load_settings, save_settings
@@ -12,6 +10,11 @@ from resources import set_window_icon
 from ui_style import round_widgets
 from ui_theme import ACCENT_COLORS, DARK, LIGHT, VIOLET, CYAN, ORANGE, GOOD, BAD, palette
 from stat_cards import StatRow
+from chart_panel import ChartPanel
+from fw_analytics import (build_report, build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
+                          summarize_address_lists, summarize_rules, window_deltas)
+from fw_history import add_sample, clear_history, history_path, load_history, save_history, should_store
+from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag, row_text, HEADER as TUNNEL_HEADER
 from topology_view import TopologyView
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
@@ -27,12 +30,15 @@ def _pair(key):
 NO_ROUTER_TEXT = "Роутер: не підключено"
 
 
+FW_PERIODS = {"Від скидання": None, "1 год": 3600, "24 год": 86400, "7 днів": 604800}
+
+
 class FullMikroTikApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
-        self.geometry("1160x800")
+        self.geometry("1160x790")
         self.settings = load_settings()
         ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
@@ -40,11 +46,16 @@ class FullMikroTikApp(ctk.CTk):
         self.monitoring_active = False
         self.fw_mon_active = False
         self.topo_live_active = False
+        self.tun_live_active = False
+        self.tunnel_rows = []
+        self.fw_samples = []
+        self.fw_router = None
+        self.fw_history_file = None
+        self.fw_now = None
+        self._tunnel_prev = None
         self.accent_color = VIOLET
-        self.max_points = 30
-        self.cpu_hist = deque([0] * 30, maxlen=30)
-        self.rx_hist = deque([0.0] * 30, maxlen=30)
-        self.tx_hist = deque([0.0] * 30, maxlen=30)
+        # історія вимірювань: (час, cpu, rx, tx); 180 точок ≈ 6 хв при кроці 2 с
+        self.samples = deque(maxlen=180)
         self._build_top_bar()
         self._build_info_bar()
         self._build_tabs()
@@ -83,11 +94,12 @@ class FullMikroTikApp(ctk.CTk):
         self.info_btn.pack(side="right", padx=5)
 
     def _build_tabs(self):
-        self.tabs = ctk.CTkTabview(self, height=430, corner_radius=10)
+        self.tabs = ctk.CTkTabview(self, height=490, corner_radius=10)
         self.tabs.pack(fill="x", padx=15, pady=4)
         self.tab_mon = self.tabs.add("Моніторинг")
         self.tab_dev = self.tabs.add("Підключені пристрої")
         self.tab_topo = self.tabs.add("Топологія")
+        self.tab_vpn = self.tabs.add("VPN-тунелі")
         self.tab_fw_mon = self.tabs.add("Моніторинг Firewall")
         self.tab_deploy = self.tabs.add("Заливка конфігу")
         self.tab_net = self.tabs.add("Firewall / VPN / Queues")
@@ -107,12 +119,13 @@ class FullMikroTikApp(ctk.CTk):
         ])
         self.mon_cards.pack(fill="x", pady=(2, 4))
 
-        self.fig = Figure(figsize=(8.8, 3.2), dpi=100, facecolor="#14141B")
-        self.ax_cpu = self.fig.add_subplot(211)
-        self.ax_net = self.fig.add_subplot(212)
-        self.fig.subplots_adjust(left=0.07, right=0.98, top=0.90, bottom=0.10, hspace=0.42)
-        self.canvas = FigureCanvasTkAgg(self.fig, master=self.tab_mon)
-        self.canvas.get_tk_widget().pack(fill="both", expand=True, padx=5, pady=4)
+        self.cpu_chart = ChartPanel(self.tab_mon, "CPU", [
+            {"key": "cpu", "label": "CPU", "unit": "%", "color": ORANGE, "band": True}], fixed_max=100)
+        self.cpu_chart.pack(fill="x", padx=5, pady=(2, 0))
+        self.net_chart = ChartPanel(self.tab_mon, "Трафік", [
+            {"key": "rx", "label": "RX", "unit": "Mbps", "color": VIOLET, "band": True},
+            {"key": "tx", "label": "TX", "unit": "Mbps", "color": CYAN, "band": False}])
+        self.net_chart.pack(fill="x", padx=5, pady=(0, 2))
         self._redraw_charts()
         dev_ctrl = ctk.CTkFrame(self.tab_dev, fg_color="transparent")
         dev_ctrl.pack(fill="x", pady=5)
@@ -144,6 +157,28 @@ class FullMikroTikApp(ctk.CTk):
         self.topology_view = TopologyView(self.tab_topo)
         self.topology_view.pack(fill="both", expand=True)
 
+        tun_ctrl = ctk.CTkFrame(self.tab_vpn, fg_color="transparent")
+        tun_ctrl.pack(fill="x", pady=5)
+        self.tun_refresh_btn = ctk.CTkButton(tun_ctrl, text="Оновити зараз", width=120, command=self.refresh_tunnels_once)
+        self.tun_refresh_btn.pack(side="left", padx=5)
+        self.tun_live_btn = ctk.CTkButton(tun_ctrl, text="Автооновлення (5с)", width=150, command=self.toggle_tunnels_live)
+        self.tun_live_btn.pack(side="left", padx=5)
+        self.tun_filter = ctk.CTkSegmentedButton(tun_ctrl, values=["Всі", *PROTOCOLS], command=lambda v: self._render_tunnels())
+        self.tun_filter.set("Всі")
+        self.tun_filter.pack(side="right", padx=5)
+        self.tun_cards = StatRow(self.tab_vpn, [
+            ("total", "Всього тунелів / клієнтів", VIOLET, "", True),
+            ("online", "Онлайн", GOOD, "", True),
+            ("offline", "Офлайн / вимкнено", BAD, "", False),
+        ])
+        self.tun_cards.pack(fill="x", pady=(2, 4))
+        self.tun_box = ctk.CTkTextbox(self.tab_vpn, height=230, font=("Consolas", 11), wrap="none")
+        self.tun_box.pack(fill="both", expand=True, padx=5, pady=4)
+        self.tun_box.tag_config("online", foreground=ONLINE_COLOR)
+        self.tun_box.tag_config("offline", foreground=OFFLINE_COLOR)
+        self.tun_box.tag_config("disabled", foreground="#8E8EA0")
+        self._render_tunnels()
+
         fw_ctrl = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
         fw_ctrl.pack(fill="x", pady=5)
         self.fw_table_menu = ctk.CTkOptionMenu(fw_ctrl, values=["filter", "nat", "mangle", "raw"], width=110)
@@ -154,10 +189,57 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_live_btn.pack(side="left", padx=5)
         self.fw_reset_btn = ctk.CTkButton(fw_ctrl, text="Скинути лічильники", width=140, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.run_fw_reset)
         self.fw_reset_btn.pack(side="right", padx=5)
-        self.fw_summary_lbl = ctk.CTkLabel(self.tab_fw_mon, text="Активних з'єднань: -  |  У списку PY_BLOCKLIST: -", font=("Segoe UI", 13, "bold"))
+        fw_ctrl2 = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
+        fw_ctrl2.pack(fill="x", pady=(0, 4))
+        self.fw_view = ctk.CTkSegmentedButton(fw_ctrl2, values=["Аналітика", "Історія", "Правила"], command=self._show_fw_view)
+        self.fw_view.pack(side="left", padx=5)
+        self.fw_period = ctk.CTkSegmentedButton(fw_ctrl2, values=list(FW_PERIODS), command=lambda v: self._render_fw_analytics())
+        self.fw_period.set("Від скидання")
+        self.fw_period.pack(side="left", padx=5)
+        self.fw_clear_btn = ctk.CTkButton(fw_ctrl2, text="Очистити історію", width=130, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.clear_fw_history)
+        self.fw_clear_btn.pack(side="right", padx=5)
+        self.fw_export_btn = ctk.CTkButton(fw_ctrl2, text="Експорт CSV", width=110, command=self.export_fw_history)
+        self.fw_export_btn.pack(side="right", padx=5)
+        self.wan_in = ctk.CTkEntry(fw_ctrl2, placeholder_text="WAN: імена інтерфейсів/списків", width=200)
+        self.wan_in.insert(0, self.settings["wan_names"])
+        self.wan_in.pack(side="right", padx=5)
+        self.wan_in.bind("<Return>", lambda e: self._wan_names_changed())
+        self.wan_in.bind("<FocusOut>", lambda e: self._wan_names_changed())
+
+        self.fw_body = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
+        self.fw_body.pack(fill="both", expand=True)
+        self.fw_analytics_frame = ctk.CTkFrame(self.fw_body, fg_color="transparent")
+        self.fw_history_frame = ctk.CTkFrame(self.fw_body, fg_color="transparent")
+        self.fw_rules_frame = ctk.CTkFrame(self.fw_body, fg_color="transparent")
+
+        self.fw_cards = StatRow(self.fw_analytics_frame, [
+            ("wan", "Заблоковано з WAN", ORANGE, "", False),
+            ("invalid", "Invalid-пакети", BAD, "", False),
+            ("ips", "IP-порушники", VIOLET, "", False),
+            ("input", "Вхідні (input)", "#F5C518", "", False),
+            ("forward", "Прохідні (forward)", CYAN, "", False),
+            ("output", "Вихідні (output)", GOOD, "", False),
+        ])
+        self.fw_cards.pack(fill="x", pady=(0, 4))
+        fw_mid = ctk.CTkFrame(self.fw_analytics_frame, fg_color="transparent")
+        fw_mid.pack(fill="both", expand=True)
+        self.fw_report_box = ctk.CTkTextbox(fw_mid, width=400, font=("Consolas", 11), wrap="word")
+        self.fw_report_box.pack(side="right", fill="y", padx=(6, 5), pady=2)
+        self.fw_chart = ChartPanel(fw_mid, "Блокування", [
+            {"key": "wan", "label": "WAN", "unit": "pkt", "color": ORANGE, "band": True},
+            {"key": "rest", "label": "решта", "unit": "pkt", "color": VIOLET, "band": False}], height=1.6)
+        self.fw_chart.pack(side="left", fill="both", expand=True, padx=(5, 0), pady=2)
+
+        self.fw_history_box = ctk.CTkTextbox(self.fw_history_frame, font=("Consolas", 11), wrap="none")
+        self.fw_history_box.pack(fill="both", expand=True, padx=5, pady=4)
+
+        self.fw_summary_lbl = ctk.CTkLabel(self.fw_rules_frame, text="Активних з'єднань: -  |  У списку PY_BLOCKLIST: -", font=("Segoe UI", 13, "bold"))
         self.fw_summary_lbl.pack(anchor="w", padx=8, pady=(2, 4))
-        self.fw_table_box = ctk.CTkTextbox(self.tab_fw_mon, height=290, font=("Consolas", 11))
+        self.fw_table_box = ctk.CTkTextbox(self.fw_rules_frame, height=290, font=("Consolas", 11))
         self.fw_table_box.pack(fill="both", expand=True, padx=5, pady=4)
+        self.fw_view.set("Аналітика")
+        self._show_fw_view("Аналітика")
+        self._render_fw_analytics()
 
         self.rname_in = ctk.CTkEntry(self.tab_deploy, placeholder_text="Нове ім'я роутера (Identity)", width=260)
         self.rname_in.pack(pady=8)
@@ -201,47 +283,18 @@ class FullMikroTikApp(ctk.CTk):
         self.bkp_stamp.pack(side="left", padx=10)
         self.bkp_btn = ctk.CTkButton(self.tab_bkp, text="Зробити повний Backup + Export зараз", height=40, command=self.run_backup)
         self.bkp_btn.pack(pady=10)
-        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn]
+        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.tun_refresh_btn, self.fw_export_btn]
 
     def _build_log_area(self):
-        self.log_box = ctk.CTkTextbox(self, height=110, corner_radius=10, font=("Consolas", 12))
+        self.log_box = ctk.CTkTextbox(self, height=80, corner_radius=10, font=("Consolas", 12))
         self.log_box.pack(fill="both", expand=True, padx=15, pady=(4, 12))
         self.log("Готово до роботи.")
 
     def _redraw_charts(self):
-        is_light = ctk.get_appearance_mode().lower() == "light"
-        pal = palette("light" if is_light else "dark")
-        bg = pal["surface"]
-        ax_bg = pal["surface"]
-        fg = pal["muted"]
-        grid_c = pal["grid"]
-        self.fig.patch.set_facecolor(bg)
-        x = list(range(self.max_points))
-        self.ax_cpu.clear()
-        self.ax_cpu.set_facecolor(ax_bg)
-        self.ax_cpu.plot(x, list(self.cpu_hist), color=ORANGE, linewidth=2.2, label="CPU %")
-        self.ax_cpu.fill_between(x, list(self.cpu_hist), color=ORANGE, alpha=0.22)
-        self.ax_cpu.set_ylim(0, 100)
-        self.ax_cpu.set_ylabel("CPU %", color=fg, fontsize=9)
-        self.ax_cpu.set_title("Навантаження процесора (CPU %) та мережевий трафік (Mbps)", color=fg, fontsize=10, fontweight="bold")
-        self.ax_cpu.tick_params(colors=fg, labelsize=8, labelbottom=False)
-        self.ax_cpu.grid(True, linestyle="-", alpha=0.8, color=grid_c, linewidth=0.7)
-        self.ax_cpu.legend(loc="upper left", fontsize=8, facecolor=ax_bg, edgecolor=grid_c, labelcolor=fg)
-        self.ax_net.clear()
-        self.ax_net.set_facecolor(ax_bg)
-        self.ax_net.plot(x, list(self.rx_hist), color=VIOLET, linewidth=2.2, label="RX (Download)")
-        self.ax_net.fill_between(x, list(self.rx_hist), color=VIOLET, alpha=0.28)
-        self.ax_net.plot(x, list(self.tx_hist), color=CYAN, linewidth=2.2, label="TX (Upload)")
-        self.ax_net.fill_between(x, list(self.tx_hist), color=CYAN, alpha=0.18)
-        self.ax_net.set_ylim(0, max(max(self.rx_hist), max(self.tx_hist), 1.0) * 1.2)
-        self.ax_net.set_ylabel("Mbps", color=fg, fontsize=9)
-        self.ax_net.tick_params(colors=fg, labelsize=8, labelbottom=False)
-        self.ax_net.grid(True, linestyle="-", alpha=0.8, color=grid_c, linewidth=0.7)
-        self.ax_net.legend(loc="upper left", fontsize=8, facecolor=ax_bg, edgecolor=grid_c, labelcolor=fg)
-        for ax in (self.ax_cpu, self.ax_net):
-            for sp in ax.spines.values():
-                sp.set_visible(False)
-        self.canvas.draw_idle()
+        snap = list(self.samples)
+        times = [x[0] for x in snap]
+        self.cpu_chart.update_data(times, {"cpu": [x[1] for x in snap]})
+        self.net_chart.update_data(times, {"rx": [x[2] for x in snap], "tx": [x[3] for x in snap]})
 
     def _apply_modern_theme(self):
         """Темні «картки» на майже чорному фоні, фіолетові акценти (як у сучасних дашбордах)."""
@@ -255,9 +308,9 @@ class FullMikroTikApp(ctk.CTk):
             segmented_button_unselected_hover_color=_pair("border"),
             text_color=_pair("text"),
         )
-        for box in (self.dev_table_box, self.log_box, self.topology_view.details, self.topology_view.events):
+        for box in (self.dev_table_box, self.tun_box, self.fw_report_box, self.fw_history_box, self.fw_table_box, self.log_box, self.topology_view.details, self.topology_view.events):
             box.configure(fg_color=_pair("surface2"), text_color=_pair("text"))
-        for card_row in (self.mon_cards, self.dev_cards, self.topology_view.cards):
+        for card_row in (self.mon_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards):
             card_row.apply_palette(ctk.get_appearance_mode())
             for c in card_row.cards.values():
                 c.configure(fg_color=_pair("surface2"))
@@ -267,7 +320,7 @@ class FullMikroTikApp(ctk.CTk):
         ctk.set_appearance_mode(mode.lower())
         self._redraw_charts()
         self.topology_view.redraw()
-        for row in (self.mon_cards, self.dev_cards, self.topology_view.cards):
+        for row in (self.mon_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards):
             row.apply_palette(mode)
             for c in row.cards.values():
                 c.configure(fg_color=_pair("surface2"))
@@ -289,6 +342,11 @@ class FullMikroTikApp(ctk.CTk):
             self.fw_live_btn.configure(fg_color=fg, hover_color=hover)
         if not self.topo_live_active:
             self.topo_live_btn.configure(fg_color=fg, hover_color=hover)
+        if not self.tun_live_active:
+            self.tun_live_btn.configure(fg_color=fg, hover_color=hover)
+        self.tun_filter.configure(selected_color=fg, selected_hover_color=hover)
+        for seg in (self.fw_view, self.fw_period):
+            seg.configure(selected_color=fg, selected_hover_color=hover)
         self.tabs.configure(segmented_button_selected_color=fg, segmented_button_selected_hover_color=hover)
         for menu in (self.color_menu, self.theme_menu, self.iface_menu, self.fw_table_menu):
             menu.configure(fg_color=fg, button_color=hover, button_hover_color=hover)
@@ -312,6 +370,11 @@ class FullMikroTikApp(ctk.CTk):
             self.topo_live_active = False
             self.topo_live_btn.configure(text="Автооновлення (3с)", fg_color=self.accent_color)
             self.topology_view.reset()
+            self.tun_live_active = False
+            self.tun_live_btn.configure(text="Автооновлення (5с)", fg_color=self.accent_color)
+            self.tunnel_rows, self._tunnel_prev = [], None
+            self.tun_cards.reset()
+            self._render_tunnels()
             self.mt.close()
             self.is_connected = False
             self.conn_btn.configure(text="Підключитись", fg_color=self.accent_color)
@@ -335,6 +398,8 @@ class FullMikroTikApp(ctk.CTk):
             self._fetch_router_info()
             self._fetch_devices()
             self._fetch_topology()
+            self._fetch_tunnels()
+            self._fetch_fw_analytics()
         except Exception as e:
             self.log(f"Помилка підключення: {e}")
 
@@ -371,6 +436,12 @@ class FullMikroTikApp(ctk.CTk):
             self.after(0, lambda: self._show_devices(counts, rows))
         except Exception as e:
             self.log(f"Помилка списку пристроїв: {e}")
+
+    def _on_monitor_data(self, d):
+        """Викликається в головному потоці: додає точку в історію й оновлює картки та графіки."""
+        self.samples.append((time.time(), float(d["cpu"]), float(d["rx_mbps"]), float(d["tx_mbps"])))
+        self._show_monitor_cards(d)
+        self._redraw_charts()
 
     def _show_monitor_cards(self, d):
         self.mon_cards.set("cpu", float(d["cpu"]))
@@ -417,6 +488,59 @@ class FullMikroTikApp(ctk.CTk):
             return
         self.after(0, lambda: self.topology_view.show_snapshot(snapshot))
 
+    def refresh_tunnels_once(self):
+        self._run_bg(self._fetch_tunnels)
+
+    def toggle_tunnels_live(self):
+        if not self.is_connected:
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
+            return
+        self.tun_live_active = not self.tun_live_active
+        if self.tun_live_active:
+            self.tun_live_btn.configure(text="Зупинити авто", fg_color="#D9534F")
+            threading.Thread(target=self._tunnels_loop, daemon=True).start()
+        else:
+            self.tun_live_btn.configure(text="Автооновлення (5с)", fg_color=self.accent_color)
+
+    def _tunnels_loop(self):
+        while self.tun_live_active and self.is_connected:
+            self._fetch_tunnels()
+            time.sleep(5)
+
+    def _fetch_tunnels(self):
+        try:
+            rows = self.mt.get_tunnels_snapshot()
+        except Exception as e:
+            self.log(f"Помилка VPN-тунелів: {e}")
+            self.tun_live_active = False
+            self.after(0, lambda: self.tun_live_btn.configure(text="Автооновлення (5с)", fg_color=self.accent_color))
+            return
+        self.after(0, lambda: self._show_tunnels(rows))
+
+    def _show_tunnels(self, rows):
+        for _kind, text in diff_tunnels(self._tunnel_prev, rows):
+            self.log(f"VPN: {text}")
+        self._tunnel_prev = rows
+        self.tunnel_rows = rows
+        counts = count_states(rows)
+        for key in ("total", "online", "offline"):
+            self.tun_cards.set(key, counts[key])
+        self._render_tunnels()
+
+    def _render_tunnels(self):
+        """Малює таблицю з уже отриманих рядків (без запиту до роутера) з урахуванням фільтра протоколу."""
+        box = self.tun_box
+        box.delete("1.0", "end")
+        rows = filter_rows(self.tunnel_rows, self.tun_filter.get())
+        if not rows:
+            box.insert("end", "Тунелів не знайдено. Підключіться до роутера й натисніть «Оновити зараз».\n"
+                              "(WireGuard є лише в RouterOS 7; L2TP показує активні сесії та клієнтські інтерфейси.)")
+            return
+        box.insert("end", "  " + TUNNEL_HEADER + "\n" + "-" * 160 + "\n")
+        for r in rows:
+            box.insert("end", "● ", row_tag(r))
+            box.insert("end", row_text(r) + "\n")
+
     def block_selected_device(self):
         ip = self.dev_block_ip.get().strip()
         if not ip:
@@ -439,10 +563,7 @@ class FullMikroTikApp(ctk.CTk):
         while self.monitoring_active and self.is_connected:
             try:
                 d = self.mt.get_monitoring_data(self.iface_menu.get())
-                self.cpu_hist.append(int(d['cpu']))
-                self.rx_hist.append(float(d['rx_mbps']))
-                self.tx_hist.append(float(d['tx_mbps']))
-                self.after(0, lambda d=d: (self._show_monitor_cards(d), self._redraw_charts()))
+                self.after(0, lambda d=d: self._on_monitor_data(d))
             except Exception as e:
                 self.log(f"Помилка моніторингу: {e}")
                 self.monitoring_active = False
@@ -480,10 +601,126 @@ class FullMikroTikApp(ctk.CTk):
                 proto_port = f"{r['protocol']}:{r['dst_port']}" if r['dst_port'] else str(r['protocol'])
                 lines.append(f"{r['num']:<3} | {status:<3} | {r['chain']:<10} | {r['action']:<22} | {proto_port:<13} | {r['packets']:<10} | {r['mb']:<12} | {r['comment']}\n")
             self.after(0, lambda: (self.fw_summary_lbl.configure(text=summary), self.fw_table_box.delete("1.0", "end"), self.fw_table_box.insert("end", "".join(lines))))
+            self._fetch_fw_analytics()
         except Exception as e:
             self.log(f"Помилка моніторингу Firewall: {e}")
             self.fw_mon_active = False
             self.after(0, lambda: self.fw_live_btn.configure(text="Автооновлення (2с)", fg_color=self.accent_color))
+
+    # ------------------------------------------------------------ аналітика блокувань
+
+    def _show_fw_view(self, name):
+        frames = {"Аналітика": self.fw_analytics_frame, "Історія": self.fw_history_frame, "Правила": self.fw_rules_frame}
+        for frame in frames.values():
+            frame.pack_forget()
+        frames[name].pack(fill="both", expand=True)
+
+    def _wan_names_changed(self):
+        text = self.wan_in.get().strip()
+        if text and text != self.settings.get("wan_names"):
+            self.settings["wan_names"] = text
+            save_settings(self.settings)
+            self._render_fw_analytics()
+
+    def _fetch_fw_analytics(self):
+        """Читає дані роутера (у фоновому потоці), а підрахунок і малювання робить у головному."""
+        try:
+            data = self.mt.get_firewall_analytics()
+        except Exception as e:
+            self.log(f"Помилка аналітики Firewall: {e}")
+            return
+        self.after(0, lambda: self._apply_fw_analytics(data))
+
+    def _apply_fw_analytics(self, data):
+        name = data["router_name"]
+        if name != self.fw_router:            # інший роутер -> окремий файл історії
+            self.fw_router = name
+            self.fw_history_file = history_path(name)
+            self.fw_samples = load_history(self.fw_history_file)
+        totals, top = summarize_rules(data["rules"], parse_names(self.wan_in.get()))
+        lists = summarize_address_lists(data["address_list"])
+        self.fw_now = (totals, top, lists)
+        now = time.time()
+        if should_store(self.fw_samples, now):
+            self.fw_samples = add_sample(self.fw_samples, build_sample(now, totals, lists["total"]), now)
+            save_history(self.fw_history_file, self.fw_samples)
+        self._render_fw_analytics()
+
+    def _fw_window(self):
+        """Різниці історії за обраний період і крок групування для таблиці/графіка."""
+        seconds = FW_PERIODS[self.fw_period.get()]
+        ds = deltas(self.fw_samples)
+        if seconds:
+            ds = window_deltas(ds, time.time() - seconds)
+        step = {3600: 300, 86400: 3600, 604800: 21600}.get(seconds, 3600)
+        return ds, group_by(ds, step)
+
+    @staticmethod
+    def _fmt_time(ts):
+        return time.strftime("%d.%m %H:%M", time.localtime(ts))
+
+    def _render_fw_analytics(self):
+        ds, grouped = self._fw_window()
+        if self.fw_now:
+            totals, top, lists = self.fw_now
+        else:
+            totals, top, lists = None, [], summarize_address_lists([])
+        cumulative = FW_PERIODS[self.fw_period.get()] is None
+        shown = totals if (cumulative and totals) else sum_window(ds)
+        for key in ("wan", "invalid", "input", "forward", "output"):
+            self.fw_cards.set(key, shown[key] if (totals or ds) else None)
+        self.fw_cards.set("ips", lists["total"] if self.fw_now else None)
+
+        self.fw_chart.update_data([d["t"] for d in ds],
+                                  {"wan": [d["wan"] for d in ds], "rest": [d["total"] - d["wan"] for d in ds]})
+        lines = build_report(shown, top, lists, grouped, self._fmt_time)
+        if cumulative:
+            lines.insert(0, "Лічильники роутера з моменту останнього скидання/перезавантаження.")
+        if len(self.fw_samples) < 2:
+            lines.append("")
+            lines.append("Історія щойно почала накопичуватись: графік з'явиться після двох знімків (≈30 с автооновлення).")
+        self._set_box(self.fw_report_box, "\n".join(lines))
+
+        head = f"{'ЧАС':<12} | {'WAN':>9} | {'INVALID':>9} | {'INPUT':>9} | {'FORWARD':>9} | {'OUTPUT':>9} | {'УСЬОГО':>9} | IP У СПИСКАХ"
+        rows = [head, "-" * len(head)]
+        for b in reversed(grouped):
+            rows.append(f"{self._fmt_time(b['t']):<12} | {b['wan']:>9} | {b['invalid']:>9} | {b['input']:>9} | "
+                        f"{b['forward']:>9} | {b['output']:>9} | {b['total']:>9} | {b['ips']}")
+        if not grouped:
+            rows.append("Історії за цей період ще немає. Увімкніть «Автооновлення» на цій вкладці й залиште програму працювати.")
+        self._set_box(self.fw_history_box, "\n".join(rows))
+
+    @staticmethod
+    def _set_box(box, text):
+        box.delete("1.0", "end")
+        box.insert("end", text)
+
+    def export_fw_history(self):
+        _ds, grouped = self._fw_window()
+        if not grouped:
+            show_warning(self, "Увага", "Немає історії для експорту за обраний період.")
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="firewall_history.csv",
+                                            filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                f.write(history_to_csv(grouped, self._fmt_time))
+            self.log(f"Історію блокувань експортовано: {path}")
+        except OSError as e:
+            show_warning(self, "Помилка", f"Не вдалося записати файл: {e}")
+
+    def clear_fw_history(self):
+        if not self.fw_history_file:
+            show_warning(self, "Увага", "Спочатку підключіться до роутера.")
+            return
+        if confirm(self, "Очистити історію?", "Усі збережені знімки лічильників цього роутера буде видалено. Продовжити?",
+                   ok_text="Очистити"):
+            clear_history(self.fw_history_file)
+            self.fw_samples = []
+            self._render_fw_analytics()
+            self.log("Історію блокувань очищено.")
 
     def run_fw_reset(self):
         table = self.fw_table_menu.get()

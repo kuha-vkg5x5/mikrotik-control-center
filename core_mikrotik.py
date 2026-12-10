@@ -8,6 +8,7 @@ from jinja2 import Template
 from librouteros import connect
 from router_info import parse_router_info
 from netmodel import build_device_list, enrich_devices
+from tunnels import build_tunnel_rows
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -138,6 +139,18 @@ class MikroTikManager:
         devices = enrich_devices(build_device_list(leases, arp_entries), bridge_hosts, wifi_clients)
         return {"router_name": identity.get("name") or "Роутер", "devices": devices}
 
+    def get_tunnels_snapshot(self):
+        """Знімок VPN-тунелів: WireGuard-піри, L2TP (активні сесії й клієнтські інтерфейси), EoIP.
+
+        Якщо якоїсь таблиці немає у цій версії RouterOS (наприклад, WireGuard на RouterOS 6), вона просто порожня.
+        """
+        with self.lock:
+            wg_peers = self._try_list('interface', 'wireguard', 'peers')
+            ppp_active = self._try_list('ppp', 'active')
+            l2tp_clients = self._try_list('interface', 'l2tp-client')
+            eoip = self._try_list('interface', 'eoip')
+        return build_tunnel_rows(wg_peers, ppp_active, l2tp_clients, eoip)
+
     def get_firewall_stats(self, table="filter"):
         with self.lock:
             rules = list(self.api.path('ip', 'firewall', table))
@@ -164,6 +177,16 @@ class MikroTikManager:
             "blocked_ips_count": len([a for a in addr_list if a.get('list') == 'PY_BLOCKLIST']),
             "rules": parsed_rules
         }
+
+    def get_firewall_analytics(self):
+        """Сирі дані для аналітики блокувань: правила filter і raw, address-list та назва роутера."""
+        with self.lock:
+            filter_rules = self._try_list('ip', 'firewall', 'filter')
+            raw_rules = self._try_list('ip', 'firewall', 'raw')
+            address_list = self._try_list('ip', 'firewall', 'address-list')
+            identity = next(iter(self._try_list('system', 'identity')), {})
+        return {"router_name": identity.get("name") or "router", "rules": filter_rules + raw_rules,
+                "address_list": address_list}
 
     def reset_firewall_counters(self, table="filter"):
         with self.lock:
