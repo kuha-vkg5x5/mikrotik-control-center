@@ -243,6 +243,24 @@ class MikroTikManager:
             return parse_ping_result(None, error=e)
         return parse_ping_result(replies)
 
+    def get_interface_counters(self, name):
+        """Байтові лічильники інтерфейсу {'rx', 'tx', 'router_name'} або None, якщо такого інтерфейсу немає."""
+        with self.lock:
+            rows = None
+            try:
+                rows = list(self.api.rawCmd('/interface/print', f'?name={name}'))
+            except Exception:
+                rows = [r for r in self._try_list('interface') if r.get('name') == name]
+            identity = next(iter(self._try_list('system', 'identity')), {})
+        for r in rows:
+            if r.get('name') == name:
+                try:
+                    return {"rx": int(r.get('rx-byte', 0)), "tx": int(r.get('tx-byte', 0)),
+                            "router_name": identity.get("name") or "router"}
+                except (TypeError, ValueError):
+                    return None
+        return None
+
     def _read_default_routes(self):
         """Маршрути за замовчуванням: спершу запит із фільтром на роутері, інакше повна таблиця.
         Повертає (список, текст для діагностики). Викликати під self.lock."""

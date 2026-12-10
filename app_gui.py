@@ -30,6 +30,8 @@ from profiles_dialog import ProfilesDialog, profile_label
 from app_paths import data_path
 import tkinter as tk
 import layout_prefs as lp
+import traffic_usage as tu
+from traffic_chart import TrafficChart
 from layout_dialog import LayoutDialog
 from ping_tool import device_target, device_targets, tunnel_targets, tunnel_targets_all
 
@@ -75,6 +77,9 @@ class FullMikroTikApp(ctk.CTk):
         self._tunnel_prev = None
         self.inet_state = {"last_ok": None, "events": []}   # історія перепадів інтернету
         self.inet_router = None
+        self.usage = {"ifaces": {}}        # споживання трафіку: історія й лічильники по інтерфейсах
+        self.usage_file = self.usage_router = None
+        self._usage_saved, self._usage_gen, self._mon_view = 0.0, 0, "live"
         self.inet_details = []
         self._dev_rows, self.dev_sel_ip, self.tun_sel_key = [], None, None
         self.inet_file = None
@@ -140,13 +145,20 @@ class FullMikroTikApp(ctk.CTk):
 
         mon_top = ctk.CTkFrame(self.tab_mon, fg_color="transparent")
         mon_top.pack(fill="x", pady=4)
-        self.iface_menu = ctk.CTkOptionMenu(mon_top, values=["Спочатку підключіться"], width=190)
+        self.iface_menu = ctk.CTkOptionMenu(mon_top, values=["Спочатку підключіться"], width=190,
+                                            command=self._iface_changed)
         self.iface_menu.pack(side="left", padx=5)
         self.mon_btn = ctk.CTkButton(mon_top, text="Запустити графіки (2с)", width=180, command=self.toggle_monitoring)
         self.mon_btn.pack(side="left", padx=5)
-        self.inet_panel = InternetPanel(self.tab_mon, self.open_internet, self.refresh_internet_now)
+        self.mon_view = ctk.CTkSegmentedButton(mon_top, values=["Швидкість і CPU", "Споживання трафіку"],
+                                               command=self._show_mon_view)
+        self.mon_view.set("Швидкість і CPU")
+        self.mon_view.pack(side="right", padx=5)
+        self.mon_live = ctk.CTkFrame(self.tab_mon, fg_color="transparent")
+        self.mon_live.pack(fill="both", expand=True)
+        self.inet_panel = InternetPanel(self.mon_live, self.open_internet, self.refresh_internet_now)
         self.inet_panel.pack(fill="x", padx=5, pady=(2, 2))
-        self.mon_cards = StatRow(self.tab_mon, [
+        self.mon_cards = StatRow(self.mon_live, [
             ("cpu", "CPU", ORANGE, "%", False),
             ("ram", "RAM", "#F5C518", "%", False),
             ("rx", "RX Download", "accent", "Mbps", True),
@@ -154,14 +166,15 @@ class FullMikroTikApp(ctk.CTk):
         ])
         self.mon_cards.pack(fill="x", pady=(2, 4))
 
-        self.cpu_chart = ChartPanel(self.tab_mon, "CPU", [
+        self.cpu_chart = ChartPanel(self.mon_live, "CPU", [
             {"key": "cpu", "label": "CPU", "unit": "%", "color": ORANGE, "band": True}], fixed_max=100)
         self.cpu_chart.pack(fill="x", padx=5, pady=(2, 0))
-        self.net_chart = ChartPanel(self.tab_mon, "Трафік", [
+        self.net_chart = ChartPanel(self.mon_live, "Трафік", [
             {"key": "rx", "label": "RX", "unit": "Mbps", "color": "accent", "band": True},
             {"key": "tx", "label": "TX", "unit": "Mbps", "color": CYAN, "band": False}])
         self.net_chart.pack(fill="x", padx=5, pady=(0, 2))
         self._redraw_charts()
+        self._build_usage_page()
         dev_ctrl = ctk.CTkFrame(self.tab_dev, fg_color="transparent")
         dev_ctrl.pack(fill="x", pady=5)
         self.dev_refresh_btn = ctk.CTkButton(dev_ctrl, text="Оновити список пристроїв", width=180, command=self.refresh_devices)
@@ -332,6 +345,141 @@ class FullMikroTikApp(ctk.CTk):
         self.bkp_btn.pack(pady=10)
         self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.tun_refresh_btn, self.fw_export_btn]
 
+    # ---------- споживання трафіку ----------
+    def _build_usage_page(self):
+        self.mon_usage = ctk.CTkFrame(self.tab_mon, fg_color="transparent")      # показується кнопкою «Споживання трафіку»
+        head = ctk.CTkFrame(self.mon_usage, fg_color="transparent")
+        head.pack(fill="x", pady=(2, 4))
+        self.usage_period = ctk.CTkSegmentedButton(head, values=list(tu.PERIODS), command=lambda v: self._render_usage())
+        self.usage_period.set("День")
+        self.usage_period.pack(side="left", padx=5)
+        self.usage_iface_lbl = ctk.CTkLabel(head, text="", font=ui_font(13), text_color=_pair("muted"))
+        self.usage_iface_lbl.pack(side="right", padx=8)
+        self.usage_cards = StatRow(self.mon_usage, [
+            ("day", "Сьогодні", ORANGE, "МБ", True),
+            ("week", "Цей тиждень", "#F5C518", "МБ", True),
+            ("month", "Цей місяць", "accent", "МБ", True),
+            ("year", "Цей рік", CYAN, "МБ", True),
+        ])
+        self.usage_cards.pack(fill="x", pady=(2, 4))
+        row = ctk.CTkFrame(self.mon_usage, fg_color="transparent")
+        row.pack(fill="x", pady=(0, 2))
+        ctk.CTkLabel(row, text="Обнулити лічильник:", font=ui_font(13), text_color=_pair("muted")).pack(side="left", padx=(8, 4))
+        self.usage_reset_btns = []
+        for kind in tu.KINDS:
+            b = ctk.CTkButton(row, text=tu.KIND_TITLES[kind], width=88, height=28, fg_color="#7A7A7A", hover_color="#5A5A5A",
+                              command=lambda k=kind: self.reset_usage_counter(k))
+            b.pack(side="left", padx=3)
+            self.usage_reset_btns.append(b)
+        self.usage_clear_btn = ctk.CTkButton(row, text="Очистити історію", width=140, height=28, fg_color="#D9534F",
+                                             hover_color="#B52B27", command=self.clear_usage_history)
+        self.usage_clear_btn.pack(side="right", padx=5)
+        self.usage_chart = TrafficChart(self.mon_usage)
+        self.usage_chart.pack(fill="both", expand=True, padx=5, pady=(2, 0))
+        self._render_usage()
+
+    def _show_mon_view(self, value):
+        self._mon_view = "usage" if value == "Споживання трафіку" else "live"
+        self.mon_live.pack_forget()
+        self.mon_usage.pack_forget()
+        (self.mon_usage if self._mon_view == "usage" else self.mon_live).pack(fill="both", expand=True)
+        if self._mon_view == "usage":
+            self._render_usage()
+
+    def _iface_changed(self, _value=None):
+        self._render_usage()
+        if self.is_connected:
+            self._run_bg(self._usage_tick, self._usage_gen)
+
+    def _current_iface(self):
+        name = self.iface_menu.get()
+        return None if name == "Спочатку підключіться" else name
+
+    def _render_usage(self):
+        iface = self._current_iface()
+        st = self.usage["ifaces"].get(iface) if iface else None
+        self.usage_iface_lbl.configure(text=f"Інтерфейс: {iface}" if iface else "Підключіться до роутера")
+        now = time.time()
+        if st is None:
+            self.usage_cards.reset()
+        else:
+            for kind, (rx, tx) in tu.counter_totals(st, now).items():
+                self.usage_cards.set(kind, tu.card_value(rx + tx), show_delta=False)
+        if self._mon_view == "usage":
+            items = tu.buckets(st, self.usage_period.get(), now) if st is not None else []
+            self.usage_chart.update_data(items, "Немає даних. Підключіться до роутера.")
+
+    def _start_usage_loop(self):
+        self._usage_gen += 1
+        threading.Thread(target=self._usage_loop, args=(self._usage_gen,), daemon=True).start()
+
+    def _usage_loop(self, gen):
+        time.sleep(1.5)                              # дати вікну встигнути вибрати інтерфейс після підключення
+        while gen == self._usage_gen and self.is_connected:
+            self._usage_tick(gen)
+            for _ in range(10):
+                if gen != self._usage_gen or not self.is_connected:
+                    return
+                time.sleep(1)
+
+    def _usage_tick(self, gen):
+        iface = self._current_iface()
+        if not iface:
+            return
+        try:
+            counters = self.mt.get_interface_counters(iface)
+        except Exception as e:
+            if not getattr(self, "_usage_err", False):
+                self.log(f"Помилка читання лічильників {iface}: {e}")
+            self._usage_err = True
+            return
+        self._usage_err = False
+        if counters is not None:
+            self.after(0, lambda: self._apply_usage(iface, counters, gen))
+
+    def _apply_usage(self, iface, counters, gen):
+        if gen != self._usage_gen:
+            return
+        router = counters["router_name"]
+        if router != self.usage_router:              # інший роутер -> окремий файл
+            self._save_usage()
+            self.usage_router = router
+            self.usage_file = tu.usage_path(router)
+            self.usage = tu.load_usage(self.usage_file)
+        now = time.time()
+        tu.add_sample(tu.iface_state(self.usage, iface), counters["rx"], counters["tx"], now)
+        if now - self._usage_saved > 30:
+            self._save_usage()
+        self._render_usage()
+
+    def _save_usage(self):
+        if self.usage_file:
+            tu.save_usage(self.usage_file, self.usage)
+            self._usage_saved = time.time()
+
+    def reset_usage_counter(self, kind):
+        iface = self._current_iface()
+        if not iface:
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
+            return
+        title = tu.KIND_TITLES[kind].lower()
+        if confirm(self, "Обнулити лічильник", f"Обнулити лічильник за {title} для {iface}?\n"
+                   "Історія на графіку збережеться.", ok_text="Обнулити"):
+            tu.reset_counter(tu.iface_state(self.usage, iface), kind, time.time())
+            self._save_usage()
+            self._render_usage()
+
+    def clear_usage_history(self):
+        iface = self._current_iface()
+        if not iface:
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
+            return
+        if confirm(self, "Очистити історію", f"Стерти історію споживання трафіку для {iface}? "
+                   "Це неможливо скасувати.", ok_text="Очистити"):
+            tu.clear_history(tu.iface_state(self.usage, iface))
+            self._save_usage()
+            self._render_usage()
+
     def _build_log_area(self):
         # тонка межа над логами: потягніть вгору/вниз, щоб змінити висоту панелі (подвійний клік — розгорнути/звернути)
         self.log_box = ctk.CTkTextbox(self, height=self.settings["log_height"], corner_radius=10, font=ui_font(12))
@@ -381,6 +529,7 @@ class FullMikroTikApp(ctk.CTk):
                 if geo:
                     self.settings["window"] = geo
             self._save_settings()
+            self._save_usage()
         except Exception:
             pass
         self.destroy()
@@ -478,7 +627,7 @@ class FullMikroTikApp(ctk.CTk):
         self.top_frame.configure(fg_color=_pair("surface"))
 
     def _stat_rows(self):
-        return (self.mon_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards)
+        return (self.mon_cards, self.usage_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards)
 
     def _refresh_visuals(self):
         """Перемальовує все, що малюється вручну (бічна панель, картки, графіки, схема)."""
@@ -494,6 +643,7 @@ class FullMikroTikApp(ctk.CTk):
         self._restore_dev_selection()
         self._restore_tun_selection(self._tun_rows())
         self._style_grip(False)
+        self._render_usage()
         self.topology_view.redraw()
 
     def open_appearance(self):
@@ -617,6 +767,8 @@ class FullMikroTikApp(ctk.CTk):
             self.tun_cards.reset()
             self._render_tunnels()
             self._inet_gen += 1
+            self._usage_gen += 1
+            self._save_usage()
             self.inet_panel.reset()
             self.mt.close()
             self.is_connected = False
@@ -647,6 +799,7 @@ class FullMikroTikApp(ctk.CTk):
             self._fetch_tunnels()
             self._fetch_fw_analytics()
             self._start_internet_loop()
+            self._start_usage_loop()
         except Exception as e:
             self.log(f"Помилка підключення: {e}")
 

@@ -14,6 +14,9 @@ class Api:
     def rawCmd(self, cmd, *words):
         if self.tables.get("rawCmd_error"):
             raise RuntimeError("rawCmd boom")
+        if cmd == "/interface/print":
+            name = words[0].split("=", 1)[1] if words else None
+            return iter([r for r in self.tables.get(("interface",), []) if name is None or r.get("name") == name])
         return iter([r for r in self.tables.get(("ip", "route"), []) if r.get("dst-address") == "0.0.0.0/0"])
 
     def __call__(self, cmd, **kw):
@@ -121,3 +124,16 @@ def test_no_connections_table_still_offline_and_reported():
 def test_connections_not_read_when_ping_ok():
     mt = make(BASE, lambda a: GOOD)
     assert mt.get_internet_status()["via"] == "ping"
+
+
+def test_interface_counters():
+    t = dict(BASE)
+    t[("interface",)] = [{"name": "ether1", "rx-byte": "1000", "tx-byte": "2000"}, {"name": "LAN1", "rx-byte": "5", "tx-byte": "6"}]
+    mt = make(t, lambda a: GOOD)
+    assert mt.get_interface_counters("ether1") == {"rx": 1000, "tx": 2000, "router_name": "GW"}
+    assert mt.get_interface_counters("nope") is None
+    broken = dict(t); broken["rawCmd_error"] = True               # запасний шлях через повну таблицю
+    assert make(broken, lambda a: GOOD).get_interface_counters("LAN1")["rx"] == 5
+    bad = {("interface",): [{"name": "x", "rx-byte": "abc"}], ("system", "identity"): []}
+    assert make(bad, lambda a: GOOD).get_interface_counters("x") is None
+    assert make({}, lambda a: GOOD).get_interface_counters("x") is None
