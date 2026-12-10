@@ -1,0 +1,212 @@
+import os
+import time
+import threading
+import paramiko
+from jinja2 import Template
+from librouteros import connect
+
+class MikroTikManager:
+    def __init__(self):
+        self.api = None
+        self.lock = threading.Lock()
+        self.host = None
+        self.username = None
+        self.password = None
+        self.api_port = 8728
+        self.ssh_port = 22
+
+    def connect_all(self, host, username, password, api_port=8728, ssh_port=22):
+        try:
+            username.encode('ascii')
+            password.encode('ascii')
+        except UnicodeEncodeError:
+            raise ValueError("Логін та пароль мають містити лише латинські літери!")
+
+        self.host = host.strip()
+        self.username = username.strip()
+        self.password = password
+        self.api_port = int(api_port)
+        self.ssh_port = int(ssh_port)
+
+        with self.lock:
+            self.api = connect(
+                username=self.username,
+                password=self.password,
+                host=self.host,
+                port=self.api_port,
+                timeout=10
+            )
+
+    def close(self):
+        with self.lock:
+            if self.api:
+                try:
+                    self.api.close()
+                except Exception:
+                    pass
+                self.api = None
+
+    def get_interfaces(self):
+        with self.lock:
+            return [i.get('name') for i in list(self.api.path('interface')) if i.get('name')]
+
+    def get_monitoring_data(self, interface_name):
+        with self.lock:
+            res = list(self.api.path('system', 'resource'))[0]
+            identity = list(self.api.path('system', 'identity'))[0]
+            traffic = list(self.api('/interface/monitor-traffic', interface=interface_name, once=True))[0]
+
+        rx_mbps = round(int(traffic.get('rx-bits-per-second', 0)) / 1_000_000, 2)
+        tx_mbps = round(int(traffic.get('tx-bits-per-second', 0)) / 1_000_000, 2)
+        ram_used_pct = round((1 - int(res['free-memory']) / int(res['total-memory'])) * 100, 1)
+        return {
+            "name": identity.get("name"),
+            "cpu": res.get("cpu-load"),
+            "ram": ram_used_pct,
+            "rx_mbps": rx_mbps,
+            "tx_mbps": tx_mbps
+        }
+
+    # --- НОВЕ: Отримання списку підключених пристроїв (DHCP Leases + ARP) ---
+    def get_connected_devices(self):
+        with self.lock:
+            leases = list(self.api.path('ip', 'dhcp-server', 'lease'))
+            arp_entries = list(self.api.path('ip', 'arp'))
+
+        # Словник ARP для визначення інтерфейсу та реальної активності (статус reachable/stale)
+        arp_map = {}
+        for a in arp_entries:
+            ip = a.get('address')
+            if ip:
+                arp_map[ip] = {
+                    "mac": a.get('mac-address', '-'),
+                    "interface": a.get('interface', '-'),
+                    "complete": a.get('complete', False),
+                    "disabled": a.get('disabled', False)
+                }
+
+        devices = []
+        seen_ips = set()
+
+        # 1. Спочатку проходимо по DHCP Leases (тут є імена пристроїв host-name)
+        for l in leases:
+            ip = l.get('active-address') or l.get('address')
+            if not ip:
+                continue
+            seen_ips.add(ip)
+            arp_info = arp_map.get(ip, {})
+            status = l.get('status', 'waiting')
+            if status == 'bound' or arp_info.get('complete'):
+                online_state = "ONLINE"
+            else:
+                online_state = "OFFLINE"
+
+            devices.append({
+                "ip": ip,
+                "mac": l.get('active-mac-address') or l.get('mac-address', '-'),
+                "hostname": l.get('host-name') or l.get('comment') or "(без імені)",
+                "interface": arp_info.get("interface", l.get('server', '-')),
+                "state": online_state,
+                "expires": l.get('expires-after', 'static' if l.get('dynamic') is False else '-')
+            })
+
+        # 2. Додаємо пристрої зі статичними IP, яких немає в DHCP, але вони є в ARP
+        for ip, arp_info in arp_map.items():
+            if ip not in seen_ips and not arp_info.get('disabled'):
+                devices.append({
+                    "ip": ip,
+                    "mac": arp_info.get("mac", "-"),
+                    "hostname": "(Static IP / ARP)",
+                    "interface": arp_info.get("interface", "-"),
+                    "state": "ONLINE" if arp_info.get("complete") else "ARP",
+                    "expires": "static"
+                })
+
+        # Сортуємо за IP-адресою
+        devices.sort(key=lambda d: [int(x) for x in d["ip"].split(".") if x.isdigit()])
+        return devices
+
+    def get_firewall_stats(self, table="filter"):
+        with self.lock:
+            rules = list(self.api.path('ip', 'firewall', table))
+            conn_res = list(self.api('/ip/firewall/connection/print', **{'count-only': True}))
+            total_conns = conn_res[0].get('ret', '?') if conn_res else '?'
+            addr_list = list(self.api.path('ip', 'firewall', 'address-list'))
+
+        parsed_rules = []
+        for idx, r in enumerate(rules):
+            mb_val = round(int(r.get('bytes', 0)) / (1024 * 1024), 2)
+            parsed_rules.append({
+                "num": idx,
+                "chain": r.get('chain', '-'),
+                "action": r.get('action', '-'),
+                "protocol": r.get('protocol', 'any'),
+                "dst_port": r.get('dst-port', ''),
+                "packets": int(r.get('packets', 0)),
+                "mb": mb_val,
+                "disabled": r.get('disabled', False),
+                "comment": r.get('comment', '')
+            })
+        return {
+            "total_connections": total_conns,
+            "blocked_ips_count": len([a for a in addr_list if a.get('list') == 'PY_BLOCKLIST']),
+            "rules": parsed_rules
+        }
+
+    def reset_firewall_counters(self, table="filter"):
+        with self.lock:
+            list(self.api(f'/ip/firewall/{table}/reset-counters-all'))
+
+    def deploy_template(self, template_path, context_vars):
+        with open(template_path, "r", encoding="utf-8") as f:
+            rendered = Template(f.read()).render(**context_vars)
+        with open("temp_deploy.rsc", "w", encoding="utf-8") as f:
+            f.write(rendered)
+        ssh = self._get_ssh_client()
+        try:
+            sftp = ssh.open_sftp()
+            sftp.put("temp_deploy.rsc", "auto_deploy.rsc")
+            sftp.close()
+            _, stdout, _ = ssh.exec_command("/import file-name=auto_deploy.rsc")
+            out = stdout.read().decode("utf-8", errors="ignore")
+            ssh.exec_command("/file remove auto_deploy.rsc")
+            return out
+        finally:
+            ssh.close()
+            if os.path.exists("temp_deploy.rsc"):
+                os.remove("temp_deploy.rsc")
+
+    def add_firewall_block(self, ip_address, comment="Blocked via Python"):
+        with self.lock:
+            self.api.path('ip', 'firewall', 'address-list').add(list="PY_BLOCKLIST", address=ip_address, comment=comment)
+
+    def create_vpn_user(self, vpn_user, vpn_pass, service="l2tp", profile="default-encryption"):
+        with self.lock:
+            self.api.path('ppp', 'secret').add(name=vpn_user, password=vpn_pass, service=service, profile=profile)
+
+    def set_simple_queue(self, name, target_ip, max_limit="50M/50M"):
+        with self.lock:
+            self.api.path('queue', 'simple').add(name=name, target=target_ip, **{"max-limit": max_limit})
+
+    def create_and_download_backup(self, save_dir="backups"):
+        os.makedirs(save_dir, exist_ok=True)
+        base_name = f"mt_{self.host}_{time.strftime('%Y%m%d_%H%M%S')}"
+        ssh = self._get_ssh_client()
+        try:
+            ssh.exec_command(f"/system backup save name={base_name}")
+            ssh.exec_command(f"/export file={base_name}")
+            time.sleep(2)
+            sftp = ssh.open_sftp()
+            for ext in [".backup", ".rsc"]:
+                sftp.get(f"{base_name}{ext}", os.path.join(save_dir, f"{base_name}{ext}"))
+                ssh.exec_command(f"/file remove {base_name}{ext}")
+            sftp.close()
+            return os.path.abspath(save_dir), base_name
+        finally:
+            ssh.close()
+
+    def _get_ssh_client(self):
+        ssh = paramiko.SSHClient()
+        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        ssh.connect(hostname=self.host, port=self.ssh_port, username=self.username, password=self.password, timeout=5)
+        return ssh

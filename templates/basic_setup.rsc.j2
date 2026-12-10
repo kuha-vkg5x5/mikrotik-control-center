@@ -1,0 +1,3 @@
+/system identity set name="{{ router_name }}"
+/ip address add address={{ lan_ip }} interface=bridge comment="LAN Gateway"
+/ip dns set servers=1.1.1.1,8.8.8.8 allow-remote-requests=yes
