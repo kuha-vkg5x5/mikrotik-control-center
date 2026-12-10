@@ -320,9 +320,12 @@ class FullMikroTikApp(ctk.CTk):
 
     def open_appearance(self):
         dlg = getattr(self, "_look_dlg", None)
-        if dlg is not None and dlg.winfo_exists():
-            dlg.lift()
-            return
+        if dlg is not None:
+            try:
+                if dlg.winfo_exists():
+                    dlg.destroy()            # завжди відкриваємо свіже вікно, щоб воно не лишалось «загубленим» під головним
+            except Exception:
+                pass
         self._look_dlg = AppearanceDialog(self, self.settings["theme"], self.settings["accent"],
                                           self.settings["custom_accent"], self.change_theme, self.change_accent)
 

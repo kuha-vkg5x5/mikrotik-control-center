@@ -107,9 +107,30 @@ class AppearanceDialog(ctk.CTkToplevel):
             btn.configure(text="✓" if on else "", border_width=3 if on else 0,
                           border_color=_pair("text"), text_color="#FFFFFF", font=ui_font(15, "bold"))
 
+    def _bring_front(self):
+        """Після зміни теми Windows може сховати вікно за головне; повертаємо його на передній план."""
+        try:
+            if not self.winfo_exists():
+                return
+            self.deiconify()
+            self.lift()
+            self.attributes("-topmost", True)
+            self.after(300, self._drop_topmost)
+            self.focus_force()
+        except Exception:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            self.attributes("-topmost", False)
+        except Exception:
+            pass
+
     def _theme_changed(self, label):
         self._on_theme(LABEL_TO_THEME[label])
         self.restyle()
+        for delay in (50, 250, 700):         # CTk перемальовує заголовок вікна із затримкою
+            self.after(delay, self._bring_front)
 
     def _choose(self, name):
         self.accent = name
