@@ -11,11 +11,11 @@ DEFAULTS = {
     "host": "192.168.50.1",
     "username": "admin",
     "theme": "Dark",
-    "accent": "Blue",
+    "accent": "Violet",
 }
 
 THEMES = ("Dark", "Light", "System")
-ACCENTS = ("Blue", "Green", "MikroTik Orange")
+ACCENTS = ("Violet", "Blue", "Green", "MikroTik Orange")
 
 
 def _clean(raw):

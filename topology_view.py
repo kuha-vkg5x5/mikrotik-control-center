@@ -5,18 +5,19 @@ import tkinter as tk
 import customtkinter as ctk
 
 from netmodel import (build_topology, device_label, diff_devices, event_tag,
-                      format_device_details, format_topology_summary)
+                      format_device_details)
 from topology_layout import layout_topology
+from stat_cards import StatRow
 
 ONLINE = "#2ECC71"
 OFFLINE = "#E74C3C"
 WARN = "#FF9F1C"
-ROUTER = "#1F6AA5"
-PORT_COLORS = {"wifi": "#7B61FF", "ethernet": "#6C757D", "other": "#6C757D"}
+ROUTER = "#6C5CE7"
+PORT_COLORS = {"wifi": "#E8590C", "ethernet": "#6C757D", "other": "#6C757D"}
 
 PALETTES = {
-    "dark": {"bg": "#1E1E1E", "edge": "#4A4A4A", "text": "#E0E0E0", "node": "#2B2B2B", "muted": "#9A9A9A"},
-    "light": {"bg": "#F4F4F4", "edge": "#B8B8B8", "text": "#222222", "node": "#FFFFFF", "muted": "#666666"},
+    "dark": {"bg": "#1C1C26", "edge": "#3A3A4C", "text": "#F2F2F7", "node": "#14141B", "muted": "#8E8EA0"},
+    "light": {"bg": "#ECECF4", "edge": "#B8B8B8", "text": "#222222", "node": "#FFFFFF", "muted": "#666666"},
 }
 MAX_EVENT_LINES = 200
 HINT = "Немає даних. Підключіться до роутера й натисніть «Оновити зараз»."
@@ -32,9 +33,12 @@ class TopologyView(ctk.CTkFrame):
         self.selected = None         # key вибраного пристрою
         self._hits = []              # (id, x, y, радіус) для кліків
 
-        self.summary = ctk.CTkLabel(self, text="Пристроїв: -  |  Онлайн: -  |  Офлайн: -",
-                                    font=("Segoe UI", 13, "bold"), anchor="w")
-        self.summary.pack(fill="x", padx=8, pady=(0, 4))
+        self.cards = StatRow(self, [
+            ("total", "Пристроїв", "#6C5CE7", "", True),
+            ("online", "Онлайн", ONLINE, "", True),
+            ("offline", "Офлайн", OFFLINE, "", False),
+        ])
+        self.cards.pack(fill="x", pady=(0, 4))
 
         middle = ctk.CTkFrame(self, fg_color="transparent")
         middle.pack(fill="both", expand=True)
@@ -66,7 +70,10 @@ class TopologyView(ctk.CTkFrame):
         self.topology = build_topology(snapshot["router_name"], devices)
         if self.selected not in self.devices:
             self.selected = None
-        self.summary.configure(text=format_topology_summary(devices))
+        online = sum(1 for d in devices if d.get("state") == "ONLINE")
+        self.cards.set("total", len(devices))
+        self.cards.set("online", online)
+        self.cards.set("offline", len(devices) - online)
         self.redraw()
         self._show_details()
         self._add_events(events)
@@ -77,7 +84,7 @@ class TopologyView(ctk.CTkFrame):
         self.topology = None
         self.devices = {}
         self.selected = None
-        self.summary.configure(text="Пристроїв: -  |  Онлайн: -  |  Офлайн: -")
+        self.cards.reset()
         self._set_text(self.details, "Клікніть по пристрою на схемі,\nщоб побачити деталі.")
         self.redraw()
 

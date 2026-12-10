@@ -1,7 +1,8 @@
 import time, threading
 from collections import deque
 import customtkinter as ctk
-from tkinter import messagebox, filedialog
+from tkinter import filedialog
+from dialogs import show_info, show_warning
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
@@ -9,12 +10,19 @@ from auth_lock import check_login
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
+from ui_theme import ACCENT_COLORS, DARK, LIGHT, VIOLET, CYAN, ORANGE, GOOD, BAD, palette
+from stat_cards import StatRow
 from topology_view import TopologyView
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+
+def _pair(key):
+    """(світла, темна) пара кольорів для customtkinter: тема перемикається сама."""
+    return (LIGHT[key], DARK[key])
 
 NO_ROUTER_TEXT = "Роутер: не підключено"
 
@@ -24,7 +32,7 @@ class FullMikroTikApp(ctk.CTk):
         super().__init__()
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
-        self.geometry("1160x730")
+        self.geometry("1160x800")
         self.settings = load_settings()
         ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
@@ -32,7 +40,7 @@ class FullMikroTikApp(ctk.CTk):
         self.monitoring_active = False
         self.fw_mon_active = False
         self.topo_live_active = False
-        self.accent_color = "#1F6AA5"
+        self.accent_color = VIOLET
         self.max_points = 30
         self.cpu_hist = deque([0] * 30, maxlen=30)
         self.rx_hist = deque([0.0] * 30, maxlen=30)
@@ -42,14 +50,14 @@ class FullMikroTikApp(ctk.CTk):
         self._build_tabs()
         self.styled_buttons.append(self.info_btn)
         self._build_log_area()
+        self._apply_modern_theme()
         round_widgets(self)
         self.theme_menu.set(self.settings["theme"])
         self.color_menu.set(self.settings["accent"])
-        if self.settings["accent"] != "Blue":
-            self.change_accent(self.settings["accent"])
+        self.change_accent(self.settings["accent"])
 
     def _build_top_bar(self):
-        top = ctk.CTkFrame(self, corner_radius=10)
+        top = self.top_frame = ctk.CTkFrame(self, corner_radius=10)
         top.pack(fill="x", padx=15, pady=8)
         self.host_in = ctk.CTkEntry(top, placeholder_text="IP роутера", width=130)
         self.host_in.insert(0, self.settings["host"])
@@ -63,7 +71,7 @@ class FullMikroTikApp(ctk.CTk):
         self.conn_btn.pack(side="left", padx=8)
         self.theme_menu = ctk.CTkOptionMenu(top, values=["Dark", "Light", "System"], width=85, command=self.change_theme)
         self.theme_menu.pack(side="right", padx=5)
-        self.color_menu = ctk.CTkOptionMenu(top, values=["Blue", "Green", "MikroTik Orange"], width=125, command=self.change_accent)
+        self.color_menu = ctk.CTkOptionMenu(top, values=list(ACCENT_COLORS), width=125, command=self.change_accent)
         self.color_menu.pack(side="right", padx=5)
 
     def _build_info_bar(self):
@@ -91,10 +99,15 @@ class FullMikroTikApp(ctk.CTk):
         self.iface_menu.pack(side="left", padx=5)
         self.mon_btn = ctk.CTkButton(mon_top, text="Запустити графіки (2с)", width=180, command=self.toggle_monitoring)
         self.mon_btn.pack(side="left", padx=5)
-        self.stats_lbl = ctk.CTkLabel(mon_top, text="CPU: - % | RAM: - % | RX: - Mbps | TX: - Mbps", font=("Segoe UI", 14, "bold"))
-        self.stats_lbl.pack(side="right", padx=10)
+        self.mon_cards = StatRow(self.tab_mon, [
+            ("cpu", "CPU", ORANGE, "%", False),
+            ("ram", "RAM", "#F5C518", "%", False),
+            ("rx", "RX Download", VIOLET, "Mbps", True),
+            ("tx", "TX Upload", CYAN, "Mbps", True),
+        ])
+        self.mon_cards.pack(fill="x", pady=(2, 4))
 
-        self.fig = Figure(figsize=(8.8, 3.2), dpi=100, facecolor="#2B2B2B")
+        self.fig = Figure(figsize=(8.8, 3.2), dpi=100, facecolor="#14141B")
         self.ax_cpu = self.fig.add_subplot(211)
         self.ax_net = self.fig.add_subplot(212)
         self.fig.subplots_adjust(left=0.07, right=0.98, top=0.90, bottom=0.10, hspace=0.42)
@@ -111,9 +124,13 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_block_btn.pack(side="right", padx=5)
         self.dev_block_ip = ctk.CTkEntry(dev_ctrl, placeholder_text="IP для блокування", width=150)
         self.dev_block_ip.pack(side="right", padx=5)
-        self.dev_summary_lbl = ctk.CTkLabel(self.tab_dev, text="Всього пристроїв: -  |  Онлайн: -", font=("Segoe UI", 13, "bold"))
-        self.dev_summary_lbl.pack(anchor="w", padx=8, pady=(2, 4))
-        self.dev_table_box = ctk.CTkTextbox(self.tab_dev, height=290, font=("Consolas", 11))
+        self.dev_cards = StatRow(self.tab_dev, [
+            ("total", "Всього пристроїв", VIOLET, "", True),
+            ("online", "Онлайн", GOOD, "", True),
+            ("offline", "Офлайн", BAD, "", False),
+        ])
+        self.dev_cards.pack(fill="x", pady=(2, 4))
+        self.dev_table_box = ctk.CTkTextbox(self.tab_dev, height=230, font=("Consolas", 11))
         self.dev_table_box.pack(fill="both", expand=True, padx=5, pady=4)
         self.dev_table_box.tag_config("online", foreground=ONLINE_COLOR)
         self.dev_table_box.tag_config("offline", foreground=OFFLINE_COLOR)
@@ -193,45 +210,72 @@ class FullMikroTikApp(ctk.CTk):
 
     def _redraw_charts(self):
         is_light = ctk.get_appearance_mode().lower() == "light"
-        bg = "#EBEBEB" if is_light else "#2B2B2B"
-        ax_bg = "#FFFFFF" if is_light else "#1E1E1E"
-        fg = "#111111" if is_light else "#E0E0E0"
-        grid_c = "#CCCCCC" if is_light else "#3A3A3A"
+        pal = palette("light" if is_light else "dark")
+        bg = pal["surface"]
+        ax_bg = pal["surface"]
+        fg = pal["muted"]
+        grid_c = pal["grid"]
         self.fig.patch.set_facecolor(bg)
         x = list(range(self.max_points))
         self.ax_cpu.clear()
         self.ax_cpu.set_facecolor(ax_bg)
-        self.ax_cpu.plot(x, list(self.cpu_hist), color="#FF9F1C", linewidth=2, label="CPU %")
-        self.ax_cpu.fill_between(x, list(self.cpu_hist), color="#FF9F1C", alpha=0.2)
+        self.ax_cpu.plot(x, list(self.cpu_hist), color=ORANGE, linewidth=2.2, label="CPU %")
+        self.ax_cpu.fill_between(x, list(self.cpu_hist), color=ORANGE, alpha=0.22)
         self.ax_cpu.set_ylim(0, 100)
         self.ax_cpu.set_ylabel("CPU %", color=fg, fontsize=9)
         self.ax_cpu.set_title("Навантаження процесора (CPU %) та мережевий трафік (Mbps)", color=fg, fontsize=10, fontweight="bold")
         self.ax_cpu.tick_params(colors=fg, labelsize=8, labelbottom=False)
-        self.ax_cpu.grid(True, linestyle="--", alpha=0.5, color=grid_c)
-        self.ax_cpu.legend(loc="upper left", fontsize=8, facecolor=ax_bg, labelcolor=fg)
+        self.ax_cpu.grid(True, linestyle="-", alpha=0.8, color=grid_c, linewidth=0.7)
+        self.ax_cpu.legend(loc="upper left", fontsize=8, facecolor=ax_bg, edgecolor=grid_c, labelcolor=fg)
         self.ax_net.clear()
         self.ax_net.set_facecolor(ax_bg)
-        self.ax_net.plot(x, list(self.rx_hist), color="#2EC4B6", linewidth=2, label="RX (Download)")
-        self.ax_net.fill_between(x, list(self.rx_hist), color="#2EC4B6", alpha=0.18)
-        self.ax_net.plot(x, list(self.tx_hist), color="#E71D36", linewidth=2, label="TX (Upload)")
-        self.ax_net.fill_between(x, list(self.tx_hist), color="#E71D36", alpha=0.15)
+        self.ax_net.plot(x, list(self.rx_hist), color=VIOLET, linewidth=2.2, label="RX (Download)")
+        self.ax_net.fill_between(x, list(self.rx_hist), color=VIOLET, alpha=0.28)
+        self.ax_net.plot(x, list(self.tx_hist), color=CYAN, linewidth=2.2, label="TX (Upload)")
+        self.ax_net.fill_between(x, list(self.tx_hist), color=CYAN, alpha=0.18)
         self.ax_net.set_ylim(0, max(max(self.rx_hist), max(self.tx_hist), 1.0) * 1.2)
         self.ax_net.set_ylabel("Mbps", color=fg, fontsize=9)
         self.ax_net.tick_params(colors=fg, labelsize=8, labelbottom=False)
-        self.ax_net.grid(True, linestyle="--", alpha=0.5, color=grid_c)
-        self.ax_net.legend(loc="upper left", fontsize=8, facecolor=ax_bg, labelcolor=fg)
+        self.ax_net.grid(True, linestyle="-", alpha=0.8, color=grid_c, linewidth=0.7)
+        self.ax_net.legend(loc="upper left", fontsize=8, facecolor=ax_bg, edgecolor=grid_c, labelcolor=fg)
+        for ax in (self.ax_cpu, self.ax_net):
+            for sp in ax.spines.values():
+                sp.set_visible(False)
         self.canvas.draw_idle()
+
+    def _apply_modern_theme(self):
+        """Темні «картки» на майже чорному фоні, фіолетові акценти (як у сучасних дашбордах)."""
+        self.configure(fg_color=_pair("bg"))
+        for frame in (self.top_frame, ):
+            frame.configure(fg_color=_pair("surface"))
+        self.tabs.configure(
+            fg_color=_pair("surface"),
+            segmented_button_fg_color=_pair("surface2"),
+            segmented_button_unselected_color=_pair("surface2"),
+            segmented_button_unselected_hover_color=_pair("border"),
+            text_color=_pair("text"),
+        )
+        for box in (self.dev_table_box, self.log_box, self.topology_view.details, self.topology_view.events):
+            box.configure(fg_color=_pair("surface2"), text_color=_pair("text"))
+        for card_row in (self.mon_cards, self.dev_cards, self.topology_view.cards):
+            card_row.apply_palette(ctk.get_appearance_mode())
+            for c in card_row.cards.values():
+                c.configure(fg_color=_pair("surface2"))
+        self._redraw_charts()
 
     def change_theme(self, mode):
         ctk.set_appearance_mode(mode.lower())
         self._redraw_charts()
         self.topology_view.redraw()
+        for row in (self.mon_cards, self.dev_cards, self.topology_view.cards):
+            row.apply_palette(mode)
+            for c in row.cards.values():
+                c.configure(fg_color=_pair("surface2"))
         self.settings["theme"] = mode
         save_settings(self.settings)
 
     def change_accent(self, choice):
-        palette = {"Blue": ("#1F6AA5", "#144870"), "Green": ("#2FA572", "#106A43"), "MikroTik Orange": ("#D95B26", "#A63E12")}
-        fg, hover = palette[choice]
+        fg, hover = ACCENT_COLORS[choice]
         self.accent_color = fg
         self.settings["accent"] = choice
         save_settings(self.settings)
@@ -246,13 +290,16 @@ class FullMikroTikApp(ctk.CTk):
         if not self.topo_live_active:
             self.topo_live_btn.configure(fg_color=fg, hover_color=hover)
         self.tabs.configure(segmented_button_selected_color=fg, segmented_button_selected_hover_color=hover)
+        for menu in (self.color_menu, self.theme_menu, self.iface_menu, self.fw_table_menu):
+            menu.configure(fg_color=fg, button_color=hover, button_hover_color=hover)
+        self.dev_only_online.configure(fg_color=fg, hover_color=hover)
 
     def log(self, text):
         self.after(0, lambda: (self.log_box.insert("end", f"> {text}\n"), self.log_box.see("end")))
 
     def _run_bg(self, func, *args):
         if not self.is_connected:
-            messagebox.showwarning("Помилка", "Спочатку підключіться до роутера!")
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
             return
         threading.Thread(target=func, args=args, daemon=True).start()
 
@@ -303,7 +350,7 @@ class FullMikroTikApp(ctk.CTk):
         def update_ui():
             self.info_lbl.configure(text=summary)
             if show_details:
-                messagebox.showinfo("Інформація про роутер", details)
+                show_info(self, "Інформація про роутер", details)
         self.after(0, update_ui)
 
     def show_router_details(self):
@@ -318,14 +365,22 @@ class FullMikroTikApp(ctk.CTk):
             devices = all_devices
             if bool(self.dev_only_online.get()):
                 devices = [d for d in all_devices if d["state"] == "ONLINE"]
-            summary = build_summary(all_devices)
+            online = sum(1 for d in all_devices if d["state"] == "ONLINE")
+            counts = (len(all_devices), online, len(all_devices) - online)
             rows = build_rows(devices)
-            self.after(0, lambda: self._show_devices(summary, rows))
+            self.after(0, lambda: self._show_devices(counts, rows))
         except Exception as e:
             self.log(f"Помилка списку пристроїв: {e}")
 
-    def _show_devices(self, summary, rows):
-        self.dev_summary_lbl.configure(text=summary)
+    def _show_monitor_cards(self, d):
+        self.mon_cards.set("cpu", float(d["cpu"]))
+        self.mon_cards.set("ram", float(d["ram"]))
+        self.mon_cards.set("rx", float(d["rx_mbps"]))
+        self.mon_cards.set("tx", float(d["tx_mbps"]))
+
+    def _show_devices(self, counts, rows):
+        for key, value in zip(("total", "online", "offline"), counts):
+            self.dev_cards.set(key, value)
         box = self.dev_table_box
         box.delete("1.0", "end")
         box.insert("end", build_header())
@@ -338,7 +393,7 @@ class FullMikroTikApp(ctk.CTk):
 
     def toggle_topology_live(self):
         if not self.is_connected:
-            messagebox.showwarning("Помилка", "Спочатку підключіться до роутера!")
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
             return
         self.topo_live_active = not self.topo_live_active
         if self.topo_live_active:
@@ -365,13 +420,13 @@ class FullMikroTikApp(ctk.CTk):
     def block_selected_device(self):
         ip = self.dev_block_ip.get().strip()
         if not ip:
-            messagebox.showwarning("Увага", "Введіть IP-адресу пристрою!")
+            show_warning(self, "Увага", "Введіть IP-адресу пристрою!")
             return
         self._run_bg(lambda: (self.mt.add_firewall_block(ip, comment="Blocked from Devices tab"), self.log(f"Пристрій {ip} додано у PY_BLOCKLIST."), self.after(0, lambda: self.dev_block_ip.delete(0, "end"))))
 
     def toggle_monitoring(self):
         if not self.is_connected:
-            messagebox.showwarning("Помилка", "Спочатку підключіться до роутера!")
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
             return
         self.monitoring_active = not self.monitoring_active
         if self.monitoring_active:
@@ -387,8 +442,7 @@ class FullMikroTikApp(ctk.CTk):
                 self.cpu_hist.append(int(d['cpu']))
                 self.rx_hist.append(float(d['rx_mbps']))
                 self.tx_hist.append(float(d['tx_mbps']))
-                txt = f"[{d['name']}] CPU: {d['cpu']}% | RAM: {d['ram']}% | RX: {d['rx_mbps']} Mbps | TX: {d['tx_mbps']} Mbps"
-                self.after(0, lambda t=txt: (self.stats_lbl.configure(text=t), self._redraw_charts()))
+                self.after(0, lambda d=d: (self._show_monitor_cards(d), self._redraw_charts()))
             except Exception as e:
                 self.log(f"Помилка моніторингу: {e}")
                 self.monitoring_active = False
@@ -401,7 +455,7 @@ class FullMikroTikApp(ctk.CTk):
 
     def toggle_fw_live(self):
         if not self.is_connected:
-            messagebox.showwarning("Помилка", "Спочатку підключіться до роутера!")
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
             return
         self.fw_mon_active = not self.fw_mon_active
         if self.fw_mon_active:
@@ -453,7 +507,7 @@ class FullMikroTikApp(ctk.CTk):
         try:
             ip = validate_ip(self.fw_ip.get())
         except ValueError as e:
-            messagebox.showwarning("Увага", str(e))
+            show_warning(self, "Увага", str(e))
             return
         self._run_bg(lambda: (self.mt.add_firewall_block(ip), self.log(f"IP {ip} заблоковано.")))
 
@@ -471,7 +525,7 @@ class FullMikroTikApp(ctk.CTk):
         try:
             build_backup_name("check", name, add_stamp)
         except ValueError as e:
-            messagebox.showwarning("Увага", str(e))
+            show_warning(self, "Увага", str(e))
             return
         self._run_bg(self._worker_backup, name, add_stamp)
 
