@@ -6,6 +6,8 @@ dist/
 
 # Секрети та локальні дані — НІКОЛИ не комітити
 app_lock.json
+settings.json
+settings.json.tmp
 backups/
 temp_deploy.rsc
 .env

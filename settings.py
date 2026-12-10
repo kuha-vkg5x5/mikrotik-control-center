@@ -1,0 +1,55 @@
+"""Збереження налаштувань програми між запусками (файл settings.json).
+
+Пароль до роутера сюди НІКОЛИ не записується.
+"""
+import json
+import os
+
+SETTINGS_FILE = "settings.json"
+
+DEFAULTS = {
+    "host": "192.168.50.1",
+    "username": "admin",
+    "theme": "Dark",
+    "accent": "Blue",
+}
+
+THEMES = ("Dark", "Light", "System")
+ACCENTS = ("Blue", "Green", "MikroTik Orange")
+
+
+def _clean(raw):
+    """Бере з raw лише відомі та коректні поля, решту замінює значеннями за замовчуванням."""
+    result = dict(DEFAULTS)
+    if not isinstance(raw, dict):
+        return result
+    for key in ("host", "username"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            result[key] = value.strip()
+    if raw.get("theme") in THEMES:
+        result["theme"] = raw["theme"]
+    if raw.get("accent") in ACCENTS:
+        result["accent"] = raw["accent"]
+    return result
+
+
+def load_settings(path=SETTINGS_FILE):
+    """Читає налаштування. Якщо файлу немає або він пошкоджений, повертає значення за замовчуванням."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return _clean(json.load(f))
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+
+
+def save_settings(data, path=SETTINGS_FILE):
+    """Зберігає налаштування. Повертає True, якщо вдалося, False, якщо ні (програма не падає)."""
+    tmp_path = path + ".tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(_clean(data), f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+        return True
+    except OSError:
+        return False

@@ -5,3 +5,4 @@ librouteros
 jinja2
 matplotlib
 pyinstaller
+pytest

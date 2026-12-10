@@ -6,6 +6,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from core_mikrotik import MikroTikManager, validate_ip
 from auth_lock import check_login
+from settings import load_settings, save_settings
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -15,6 +16,8 @@ class FullMikroTikApp(ctk.CTk):
         super().__init__()
         self.title("MikroTik Control Center v4 (Live Graphs)")
         self.geometry("960x730")
+        self.settings = load_settings()
+        ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
         self.is_connected = False
         self.monitoring_active = False
@@ -27,15 +30,19 @@ class FullMikroTikApp(ctk.CTk):
         self._build_top_bar()
         self._build_tabs()
         self._build_log_area()
+        self.theme_menu.set(self.settings["theme"])
+        self.color_menu.set(self.settings["accent"])
+        if self.settings["accent"] != "Blue":
+            self.change_accent(self.settings["accent"])
 
     def _build_top_bar(self):
         top = ctk.CTkFrame(self, corner_radius=10)
         top.pack(fill="x", padx=15, pady=8)
         self.host_in = ctk.CTkEntry(top, placeholder_text="IP роутера", width=130)
-        self.host_in.insert(0, "192.168.50.1")
+        self.host_in.insert(0, self.settings["host"])
         self.host_in.pack(side="left", padx=5, pady=8)
         self.user_in = ctk.CTkEntry(top, placeholder_text="Логін", width=90)
-        self.user_in.insert(0, "admin")
+        self.user_in.insert(0, self.settings["username"])
         self.user_in.pack(side="left", padx=5)
         self.pass_in = ctk.CTkEntry(top, placeholder_text="Пароль", show="*", width=110)
         self.pass_in.pack(side="left", padx=5)
@@ -178,11 +185,15 @@ class FullMikroTikApp(ctk.CTk):
     def change_theme(self, mode):
         ctk.set_appearance_mode(mode.lower())
         self._redraw_charts()
+        self.settings["theme"] = mode
+        save_settings(self.settings)
 
     def change_accent(self, choice):
         palette = {"Blue": ("#1F6AA5", "#144870"), "Green": ("#2FA572", "#106A43"), "MikroTik Orange": ("#D95B26", "#A63E12")}
         fg, hover = palette[choice]
         self.accent_color = fg
+        self.settings["accent"] = choice
+        save_settings(self.settings)
         for btn in self.styled_buttons:
             btn.configure(fg_color=fg, hover_color=hover)
         if not self.is_connected:
@@ -220,6 +231,9 @@ class FullMikroTikApp(ctk.CTk):
             self.mt.connect_all(self.host_in.get(), self.user_in.get(), self.pass_in.get())
             ifaces = self.mt.get_interfaces()
             self.is_connected = True
+            self.settings["host"] = self.host_in.get().strip()
+            self.settings["username"] = self.user_in.get().strip()
+            save_settings(self.settings)
             self.after(0, lambda: self.conn_btn.configure(text="Відключитись", fg_color="#D9534F"))
             if ifaces:
                 self.after(0, lambda: (self.iface_menu.configure(values=ifaces), self.iface_menu.set(ifaces[0])))
