@@ -23,6 +23,8 @@ from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_r
 from router_info import format_router_summary, format_router_details
 from fonts import apply_default_font, ui_font
 from app_paths import migrate_legacy
+import internet_status as inet
+from internet_view import InternetDialog, InternetPanel
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -59,13 +61,18 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_history_file = None
         self.fw_now = None
         self._tunnel_prev = None
+        self.inet_state = {"last_ok": None, "events": []}   # історія перепадів інтернету
+        self.inet_router = None
+        self.inet_file = None
+        self._inet_saved = 0.0
+        self._inet_gen = 0                                  # номер поточного циклу перевірки (старі цикли самі зупиняються)
         self.accent_color = VIOLET
         # історія вимірювань: (час, cpu, rx, tx); 180 точок ≈ 6 хв при кроці 2 с
         self.samples = deque(maxlen=180)
         self._build_top_bar()
         self._build_info_bar()
         self._build_tabs()
-        self.styled_buttons += [self.info_btn, self.look_btn]
+        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn]
         self._build_log_area()
         self._apply_modern_theme()
         round_widgets(self)
@@ -113,6 +120,8 @@ class FullMikroTikApp(ctk.CTk):
         self.iface_menu.pack(side="left", padx=5)
         self.mon_btn = ctk.CTkButton(mon_top, text="Запустити графіки (2с)", width=180, command=self.toggle_monitoring)
         self.mon_btn.pack(side="left", padx=5)
+        self.inet_panel = InternetPanel(self.tab_mon, self.open_internet)
+        self.inet_panel.pack(fill="x", padx=5, pady=(2, 2))
         self.mon_cards = StatRow(self.tab_mon, [
             ("cpu", "CPU", ORANGE, "%", False),
             ("ram", "RAM", "#F5C518", "%", False),
@@ -356,6 +365,13 @@ class FullMikroTikApp(ctk.CTk):
             self.topo_live_btn.configure(fg_color=fg, hover_color=hover)
         if not self.tun_live_active:
             self.tun_live_btn.configure(fg_color=fg, hover_color=hover)
+        dlg = getattr(self, "_inet_dlg", None)
+        if dlg is not None:
+            try:
+                if dlg.winfo_exists():
+                    dlg.restyle()
+            except Exception:
+                pass
         self._refresh_visuals()
 
     def log(self, text):
@@ -381,6 +397,8 @@ class FullMikroTikApp(ctk.CTk):
             self.tunnel_rows, self._tunnel_prev = [], None
             self.tun_cards.reset()
             self._render_tunnels()
+            self._inet_gen += 1
+            self.inet_panel.reset()
             self.mt.close()
             self.is_connected = False
             self.conn_btn.configure(text="Підключитись", fg_color=self.accent_color)
@@ -406,8 +424,59 @@ class FullMikroTikApp(ctk.CTk):
             self._fetch_topology()
             self._fetch_tunnels()
             self._fetch_fw_analytics()
+            self._start_internet_loop()
         except Exception as e:
             self.log(f"Помилка підключення: {e}")
+
+    # ---------- інтернет ----------
+    def _start_internet_loop(self):
+        self._inet_gen += 1
+        threading.Thread(target=self._internet_loop, args=(self._inet_gen,), daemon=True).start()
+
+    def _internet_loop(self, gen):
+        while gen == self._inet_gen and self.is_connected:
+            try:
+                status = self.mt.get_internet_status()
+                self.after(0, lambda st=status, g=gen: self._apply_internet(st, g))
+            except Exception as e:
+                self.log(f"Помилка перевірки інтернету: {e}")
+            for _ in range(10):                      # пауза 10 с, але швидко реагуємо на відключення
+                if gen != self._inet_gen or not self.is_connected:
+                    return
+                time.sleep(1)
+
+    def _apply_internet(self, status, gen):
+        if gen != self._inet_gen:                    # результат від старого підключення
+            return
+        name = status["router_name"]
+        if name != self.inet_router:                 # інший роутер -> окремий файл історії
+            self.inet_router = name
+            self.inet_file = inet.internet_path(name)
+            self.inet_state = inet.load_state(self.inet_file)
+        now = time.time()
+        had_events = bool(self.inet_state["events"])
+        self.inet_state, changed = inet.record(self.inet_state, status["online"], now)
+        if changed and had_events:
+            self.log("Інтернет ВІДНОВЛЕНО." if status["online"] else f"Інтернет ЗНИК: {status['reason']}")
+        if changed or now - self._inet_saved > 60:
+            inet.save_state(self.inet_file, self.inet_state)
+            self._inet_saved = now
+        self.inet_panel.set_status(status, self.inet_state, now)
+
+    def open_internet(self):
+        dlg = getattr(self, "_inet_dlg", None)
+        if dlg is not None:
+            try:
+                if dlg.winfo_exists():
+                    dlg.destroy()
+            except Exception:
+                pass
+        self._inet_dlg = InternetDialog(self, lambda: self.inet_state, self._load_router_logs)
+
+    def _load_router_logs(self):
+        if not self.is_connected:
+            raise RuntimeError("немає підключення до роутера")
+        return self.mt.get_router_logs()
 
     def _fetch_router_info(self, show_details=False):
         try:

@@ -10,6 +10,8 @@ from router_info import parse_router_info
 from netmodel import build_device_list, enrich_devices
 from tunnels import build_tunnel_rows
 from app_paths import data_path
+from internet_status import PING_TARGETS, evaluate, summarize_ping
+from router_logs import normalize as normalize_logs
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -188,6 +190,35 @@ class MikroTikManager:
             identity = next(iter(self._try_list('system', 'identity')), {})
         return {"router_name": identity.get("name") or "router", "rules": filter_rules + raw_rules,
                 "address_list": address_list}
+
+    def get_internet_status(self, targets=PING_TARGETS):
+        """Чи є інтернет: ping до публічних адрес із роутера + маршрут за замовчуванням.
+
+        Другу адресу пінгуємо, лише якщо перша не відповіла (щоб не затримувати роутер).
+        Повертає словник evaluate() + 'router_name'.
+        """
+        pings = {}
+        for target in targets:
+            try:
+                with self.lock:
+                    replies = list(self.api('/ping', address=target, count=2))
+            except Exception:
+                replies = []
+            pings[target] = summarize_ping(replies)
+            if pings[target]["received"] > 0:
+                break
+        with self.lock:
+            routes = self._try_list('ip', 'route')
+            identity = next(iter(self._try_list('system', 'identity')), {})
+        status = evaluate(pings, routes)
+        status["router_name"] = identity.get("name") or "router"
+        return status
+
+    def get_router_logs(self, limit=500):
+        """Останні записи журналу роутера (/log), старі першими."""
+        with self.lock:
+            entries = self._try_list('log')
+        return normalize_logs(entries[-limit:] if limit else entries)
 
     def reset_firewall_counters(self, table="filter"):
         with self.lock:

@@ -1,0 +1,71 @@
+from core_mikrotik import MikroTikManager
+
+
+class Api:
+    def __init__(self, tables, ping):
+        self.tables, self.ping, self.calls = tables, ping, []
+
+    def path(self, *parts):
+        data = self.tables[parts]
+        if isinstance(data, Exception):
+            raise data
+        return iter(data)
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((cmd, kw.get("address")))
+        result = self.ping(kw.get("address"))
+        if isinstance(result, Exception):
+            raise result
+        return iter(result)
+
+
+def make(tables, ping):
+    mt = MikroTikManager()
+    mt.api = Api(tables, ping)
+    return mt
+
+
+ROUTE = [{"dst-address": "0.0.0.0/0", "gateway": "9.9.9.9", "active": True}]
+BASE = {("ip", "route"): ROUTE, ("system", "identity"): [{"name": "GW"}]}
+GOOD = [{"sent": "1", "received": "1", "time": "9ms"}, {"sent": "2", "received": "2", "time": "11ms"}]
+LOST = [{"sent": "2", "received": "0", "status": "timeout"}]
+
+
+def test_online_pings_only_first_target():
+    mt = make(BASE, lambda a: GOOD)
+    s = mt.get_internet_status()
+    assert s["online"] and s["ping_ms"] == 10.0 and s["router_name"] == "GW" and s["gateway"] == "9.9.9.9"
+    assert len(mt.api.calls) == 1
+
+
+def test_second_target_used_when_first_lost():
+    mt = make(BASE, lambda a: GOOD if a == "1.1.1.1" else LOST)
+    assert mt.get_internet_status()["online"]
+    assert [c[1] for c in mt.api.calls] == ["8.8.8.8", "1.1.1.1"]
+
+
+def test_offline_with_reason():
+    mt = make(BASE, lambda a: LOST)
+    s = mt.get_internet_status()
+    assert not s["online"] and "ping" in s["reason"]
+
+
+def test_ping_exception_means_offline_not_crash():
+    mt = make({("ip", "route"): [], ("system", "identity"): []}, lambda a: RuntimeError("no route to host"))
+    s = mt.get_internet_status()
+    assert not s["online"] and "маршруту" in s["reason"] and s["router_name"] == "router"
+
+
+def test_missing_tables_are_ok():
+    mt = make({}, lambda a: GOOD)
+    s = mt.get_internet_status()
+    assert s["online"] and s["gateway"] == ""
+
+
+def test_router_logs_limit_and_normalize():
+    logs = [{"time": f"12:00:{i:02d}", "topics": "system,info", "message": f"m{i}"} for i in range(10)]
+    mt = make({("log",): logs}, lambda a: GOOD)
+    got = mt.get_router_logs(limit=3)
+    assert [e["message"] for e in got] == ["m7", "m8", "m9"]
+    assert mt.get_router_logs(limit=0)[0]["message"] == "m0"
+    assert make({}, lambda a: GOOD).get_router_logs() == []
