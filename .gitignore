@@ -1,0 +1,17 @@
+# Згенеровано автоматично (можна відтворити)
+__pycache__/
+*.pyc
+build/
+dist/
+
+# Секрети та локальні дані — НІКОЛИ не комітити
+app_lock.json
+backups/
+temp_deploy.rsc
+.env
+
+# Віртуальне середовище та редактори
+.venv/
+venv/
+.vscode/
+.idea/

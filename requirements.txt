@@ -1,0 +1,7 @@
+customtkinter
+paramiko
+cryptography
+librouteros
+jinja2
+matplotlib
+pyinstaller
