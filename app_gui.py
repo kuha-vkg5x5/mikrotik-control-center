@@ -4,7 +4,7 @@ import customtkinter as ctk
 from tkinter import messagebox, filedialog
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from core_mikrotik import MikroTikManager
+from core_mikrotik import MikroTikManager, validate_ip
 from auth_lock import check_login
 
 ctk.set_appearance_mode("dark")
@@ -333,7 +333,11 @@ class FullMikroTikApp(ctk.CTk):
             self.log(f"Помилка заливки: {e}")
 
     def run_fw(self):
-        ip = self.fw_ip.get().strip()
+        try:
+            ip = validate_ip(self.fw_ip.get())
+        except ValueError as e:
+            messagebox.showwarning("Увага", str(e))
+            return
         self._run_bg(lambda: (self.mt.add_firewall_block(ip), self.log(f"IP {ip} заблоковано.")))
 
     def run_vpn(self):

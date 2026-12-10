@@ -1,9 +1,18 @@
 import os
 import time
 import threading
+import ipaddress
 import paramiko
 from jinja2 import Template
 from librouteros import connect
+
+def validate_ip(value: str) -> str:
+    """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        raise ValueError(f"Некоректна IP-адреса: {value!r}")
+
 
 class MikroTikManager:
     def __init__(self):
@@ -177,6 +186,7 @@ class MikroTikManager:
                 os.remove("temp_deploy.rsc")
 
     def add_firewall_block(self, ip_address, comment="Blocked via Python"):
+        ip_address = validate_ip(ip_address)
         with self.lock:
             self.api.path('ip', 'firewall', 'address-list').add(list="PY_BLOCKLIST", address=ip_address, comment=comment)
 
