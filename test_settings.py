@@ -49,7 +49,7 @@ def test_empty_or_wrong_type_host_is_ignored(tmp_path):
 
 def test_save_then_load_roundtrip(tmp_path):
     p = str(tmp_path / "s.json")
-    data = {"host": "10.1.1.1", "username": "root", "theme": "Light", "accent": "Green", "wan_names": "ether2"}
+    data = {"host": "10.1.1.1", "username": "root", "theme": "Light", "accent": "Green", "wan_names": "ether2", "custom_accent": "#112233"}
     assert save_settings(data, p) is True
     assert load_settings(p) == data
 
@@ -87,3 +87,20 @@ def test_wan_names_default_and_roundtrip(tmp_path):
     assert load_settings(p)["wan_names"] == "ether2, WAN"
     (tmp_path / "s.json").write_text('{"wan_names": 5}', encoding="utf-8")
     assert load_settings(p)["wan_names"] == DEFAULTS["wan_names"]
+
+
+def test_custom_accent_validation(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text('{"accent": "Custom", "custom_accent": "#aabbcc"}', encoding="utf-8")
+    r = load_settings(str(p))
+    assert r["accent"] == "Custom" and r["custom_accent"] == "#AABBCC"
+    for bad in ('"red"', '"#12"', '"#GGGGGG"', "5", "null"):
+        p.write_text('{"custom_accent": %s}' % bad, encoding="utf-8")
+        assert load_settings(str(p))["custom_accent"] == DEFAULTS["custom_accent"]
+
+
+def test_new_accents_accepted(tmp_path):
+    p = tmp_path / "s.json"
+    for name in ("Teal", "Pink", "Custom"):
+        p.write_text('{"accent": "%s"}' % name, encoding="utf-8")
+        assert load_settings(str(p))["accent"] == name

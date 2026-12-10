@@ -8,6 +8,7 @@ from netmodel import (build_topology, device_label, diff_devices, event_tag,
                       format_device_details)
 from topology_layout import layout_topology
 from stat_cards import StatRow
+from ui_theme import DARK as _D, LIGHT as _L, get_accent, mix
 
 ONLINE = "#2ECC71"
 OFFLINE = "#E74C3C"
@@ -15,10 +16,9 @@ WARN = "#FF9F1C"
 ROUTER = "#6C5CE7"
 PORT_COLORS = {"wifi": "#E8590C", "ethernet": "#6C757D", "other": "#6C757D"}
 
-PALETTES = {
-    "dark": {"bg": "#1C1C26", "edge": "#3A3A4C", "text": "#F2F2F7", "node": "#14141B", "muted": "#8E8EA0"},
-    "light": {"bg": "#ECECF4", "edge": "#B8B8B8", "text": "#222222", "node": "#FFFFFF", "muted": "#666666"},
-}
+PALETTES = {name: {"bg": p["surface2"], "edge": mix(p["border"], p["muted"], 0.35), "text": p["text"],
+                   "node": p["surface"], "muted": p["muted"]}
+            for name, p in (("dark", _D), ("light", _L))}
 MAX_EVENT_LINES = 200
 HINT = "Немає даних. Підключіться до роутера й натисніть «Оновити зараз»."
 
@@ -123,7 +123,7 @@ class TopologyView(ctk.CTkFrame):
         # роутер
         rx, ry = nodes["router"]
         rr = int(r * 1.35)
-        c.create_oval(rx - rr, ry - rr, rx + rr, ry + rr, fill=ROUTER, outline="#FFFFFF", width=2)
+        c.create_oval(rx - rr, ry - rr, rx + rr, ry + rr, fill=get_accent(), outline="#FFFFFF", width=2)
         c.create_text(rx, ry, text="GW", fill="#FFFFFF", font=("Segoe UI", max(9, rr // 2), "bold"))
         c.create_text(rx, ry + rr + 10, text=self.topology["router"][:22], fill=pal["text"], font=("Segoe UI", 9, "bold"))
 

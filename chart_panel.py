@@ -6,7 +6,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from chart_data import average, bucketize, format_value, nice_ceiling, time_labels
-from ui_theme import palette
+from ui_theme import get_accent, palette
 
 BUCKETS = 36
 
@@ -28,11 +28,14 @@ class ChartPanel(ctk.CTkFrame):
         self.legend = ctk.CTkFrame(self, fg_color="transparent")
         self.legend.pack(fill="x", padx=6, pady=(0, 2))
         self.value_labels = {}
+        self._markers = []
         for i, s in enumerate(series):
             cell = ctk.CTkFrame(self.legend, fg_color="transparent")
             cell.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 14, 0))
             self.legend.columnconfigure(i, weight=1, uniform="legend")
-            ctk.CTkLabel(cell, text="▬", text_color=s["color"], font=("Segoe UI", 14, "bold"), width=18).pack(side="left")
+            marker = ctk.CTkLabel(cell, text="▬", text_color=self._color(s), font=("Segoe UI", 14, "bold"), width=18)
+            marker.pack(side="left")
+            self._markers.append(marker)
             ctk.CTkLabel(cell, text=f"Avg. {s['label']}", font=("Segoe UI", 12), text_color="#8E8EA0").pack(side="left")
             val = ctk.CTkLabel(cell, text="-", font=("Segoe UI", 13, "bold"))
             val.pack(side="right")
@@ -40,6 +43,17 @@ class ChartPanel(ctk.CTkFrame):
             dots.pack(side="left", fill="x", expand=True, padx=8)
             dots.bind("<Configure>", lambda e, c=dots: self._draw_dots(c))
             self.value_labels[s["key"]] = (val, dots)
+
+    @staticmethod
+    def _color(series):
+        return get_accent() if series["color"] == "accent" else series["color"]
+
+    def set_accent(self):
+        """Оновлює кольори маркерів і пунктирних ліній (після зміни акценту чи теми)."""
+        for s, marker in zip(self.series, self._markers):
+            marker.configure(text_color=self._color(s))
+        for _val, dots in self.value_labels.values():
+            self._draw_dots(dots)
 
     def _draw_dots(self, canvas):
         pal = palette(ctk.get_appearance_mode())
@@ -50,6 +64,7 @@ class ChartPanel(ctk.CTkFrame):
     def update_data(self, timestamps, data):
         """timestamps: список секунд; data: {key: список значень тієї ж довжини}."""
         pal = palette(ctk.get_appearance_mode())
+        self.set_accent()
         self.fig.patch.set_facecolor(pal["surface"])
         ax = self.ax
         ax.clear()
@@ -71,9 +86,9 @@ class ChartPanel(ctk.CTkFrame):
             xs = list(range(n))
             if s.get("band"):
                 ax.bar(xs, [hi - lo + 0.0001 for lo, _, hi in buckets], bottom=[lo for lo, _, _ in buckets],
-                       width=0.45, color=pal["grid"] if ctk.get_appearance_mode().lower() == "light" else "#4A4A5A",
+                       width=0.45, color="#D9DDEB" if ctk.get_appearance_mode().lower() == "light" else "#454A63",
                        zorder=1)
-            ax.plot(xs, [avg for _, avg, _ in buckets], color=s["color"], linewidth=2.2, zorder=3,
+            ax.plot(xs, [avg for _, avg, _ in buckets], color=self._color(s), linewidth=2.2, zorder=3,
                     solid_capstyle="round")
             top_vals.append(max(hi for _, _, hi in buckets))
             val, _ = self.value_labels[s["key"]]

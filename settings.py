@@ -13,10 +13,11 @@ DEFAULTS = {
     "theme": "Dark",
     "accent": "Violet",
     "wan_names": "WAN, ether1, pppoe-out1",
+    "custom_accent": "#8E44AD",
 }
 
 THEMES = ("Dark", "Light", "System")
-ACCENTS = ("Violet", "Blue", "Green", "MikroTik Orange")
+ACCENTS = ("Violet", "Blue", "Teal", "Green", "MikroTik Orange", "Pink", "Custom")
 
 
 def _clean(raw):
@@ -30,6 +31,9 @@ def _clean(raw):
             result[key] = value.strip()
     if raw.get("theme") in THEMES:
         result["theme"] = raw["theme"]
+    custom = raw.get("custom_accent")
+    if isinstance(custom, str) and len(custom) == 7 and custom[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in custom[1:]):
+        result["custom_accent"] = custom.upper()
     wan = raw.get("wan_names")
     if isinstance(wan, str) and wan.strip():
         result["wan_names"] = wan.strip()

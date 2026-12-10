@@ -2,11 +2,11 @@
 import customtkinter as ctk
 
 from resources import resource_path
-from ui_theme import BAD, DARK, LIGHT, ORANGE, VIOLET, VIOLET_HOVER
+from ui_theme import BAD, DARK, LIGHT, ORANGE, accent_pair, get_accent
 
 # Вид вікна -> (символ у кружечку, колір)
 KINDS = {
-    "info": ("i", VIOLET),
+    "info": ("i", "accent"),
     "warning": ("!", ORANGE),
     "error": ("×", BAD),
 }
@@ -14,7 +14,8 @@ KINDS = {
 
 def dialog_style(kind):
     """Символ і колір для виду вікна; невідомий вид трактуємо як info."""
-    return KINDS.get(kind, KINDS["info"])
+    symbol, color = KINDS.get(kind, KINDS["info"])
+    return symbol, (get_accent() if color == "accent" else color)
 
 
 def _pair(key):
@@ -52,7 +53,7 @@ class ModernDialog(ctk.CTkToplevel):
                           fg_color=_pair("surface2"), hover_color=_pair("border"), text_color=_pair("text"),
                           command=self.close).pack(side="left", padx=6)
         self.ok_btn = ctk.CTkButton(buttons, text=button_text, width=120, height=34, corner_radius=17,
-                                    fg_color=VIOLET, hover_color=VIOLET_HOVER, command=self._accept)
+                                    fg_color=get_accent(), hover_color=accent_pair("Custom", get_accent())[1], command=self._accept)
         self.ok_btn.pack(side="left", padx=6)
 
         self.bind("<Return>", lambda e: self._accept())

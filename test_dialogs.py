@@ -8,10 +8,10 @@ def test_known_kinds():
 
 
 def test_unknown_kind_falls_back_to_info():
-    assert dialog_style("???") == KINDS["info"]
-    assert dialog_style(None) == KINDS["info"]
+    assert dialog_style("???") == dialog_style("info")
+    assert dialog_style(None) == dialog_style("info")
 
 
 def test_kinds_have_distinct_colors():
-    colors = [c for _, c in KINDS.values()]
+    colors = [dialog_style(k)[1] for k in KINDS]
     assert len(set(colors)) == len(colors)

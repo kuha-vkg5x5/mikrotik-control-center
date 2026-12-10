@@ -8,7 +8,10 @@ from auth_lock import check_login
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
-from ui_theme import ACCENT_COLORS, DARK, LIGHT, VIOLET, CYAN, ORANGE, GOOD, BAD, palette
+from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, set_accent
+from nav_tabs import NavTabs
+from appearance import AppearanceDialog
+from ui_apply import restyle
 from stat_cards import StatRow
 from chart_panel import ChartPanel
 from fw_analytics import (build_report, build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
@@ -38,7 +41,7 @@ class FullMikroTikApp(ctk.CTk):
         super().__init__()
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
-        self.geometry("1160x790")
+        self.geometry("1280x760")
         self.settings = load_settings()
         ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
@@ -59,12 +62,10 @@ class FullMikroTikApp(ctk.CTk):
         self._build_top_bar()
         self._build_info_bar()
         self._build_tabs()
-        self.styled_buttons.append(self.info_btn)
+        self.styled_buttons += [self.info_btn, self.look_btn]
         self._build_log_area()
         self._apply_modern_theme()
         round_widgets(self)
-        self.theme_menu.set(self.settings["theme"])
-        self.color_menu.set(self.settings["accent"])
         self.change_accent(self.settings["accent"])
 
     def _build_top_bar(self):
@@ -80,10 +81,8 @@ class FullMikroTikApp(ctk.CTk):
         self.pass_in.pack(side="left", padx=5)
         self.conn_btn = ctk.CTkButton(top, text="Підключитись", width=115, command=self.toggle_conn)
         self.conn_btn.pack(side="left", padx=8)
-        self.theme_menu = ctk.CTkOptionMenu(top, values=["Dark", "Light", "System"], width=85, command=self.change_theme)
-        self.theme_menu.pack(side="right", padx=5)
-        self.color_menu = ctk.CTkOptionMenu(top, values=list(ACCENT_COLORS), width=125, command=self.change_accent)
-        self.color_menu.pack(side="right", padx=5)
+        self.look_btn = ctk.CTkButton(top, text="Вигляд", width=100, command=self.open_appearance)
+        self.look_btn.pack(side="right", padx=8)
 
     def _build_info_bar(self):
         bar = ctk.CTkFrame(self, fg_color="transparent")
@@ -94,16 +93,16 @@ class FullMikroTikApp(ctk.CTk):
         self.info_btn.pack(side="right", padx=5)
 
     def _build_tabs(self):
-        self.tabs = ctk.CTkTabview(self, height=490, corner_radius=10)
-        self.tabs.pack(fill="x", padx=15, pady=4)
-        self.tab_mon = self.tabs.add("Моніторинг")
-        self.tab_dev = self.tabs.add("Підключені пристрої")
-        self.tab_topo = self.tabs.add("Топологія")
-        self.tab_vpn = self.tabs.add("VPN-тунелі")
-        self.tab_fw_mon = self.tabs.add("Моніторинг Firewall")
-        self.tab_deploy = self.tabs.add("Заливка конфігу")
-        self.tab_net = self.tabs.add("Firewall / VPN / Queues")
-        self.tab_bkp = self.tabs.add("Резервні копії")
+        self.tabs = NavTabs(self)
+        self.tabs.pack(fill="both", expand=True, padx=15, pady=4)
+        self.tab_mon = self.tabs.add("Моніторинг", "Моніторинг", "monitor")
+        self.tab_dev = self.tabs.add("Підключені пристрої", "Пристрої", "devices")
+        self.tab_topo = self.tabs.add("Топологія", "Топологія", "topology")
+        self.tab_vpn = self.tabs.add("VPN-тунелі", "VPN-тунелі", "vpn")
+        self.tab_fw_mon = self.tabs.add("Моніторинг Firewall", "Firewall-монітор", "firewall")
+        self.tab_deploy = self.tabs.add("Заливка конфігу", "Заливка конфігу", "deploy")
+        self.tab_net = self.tabs.add("Firewall / VPN / Queues", "Правила й черги", "rules")
+        self.tab_bkp = self.tabs.add("Резервні копії", "Резервні копії", "backup")
 
         mon_top = ctk.CTkFrame(self.tab_mon, fg_color="transparent")
         mon_top.pack(fill="x", pady=4)
@@ -114,7 +113,7 @@ class FullMikroTikApp(ctk.CTk):
         self.mon_cards = StatRow(self.tab_mon, [
             ("cpu", "CPU", ORANGE, "%", False),
             ("ram", "RAM", "#F5C518", "%", False),
-            ("rx", "RX Download", VIOLET, "Mbps", True),
+            ("rx", "RX Download", "accent", "Mbps", True),
             ("tx", "TX Upload", CYAN, "Mbps", True),
         ])
         self.mon_cards.pack(fill="x", pady=(2, 4))
@@ -123,7 +122,7 @@ class FullMikroTikApp(ctk.CTk):
             {"key": "cpu", "label": "CPU", "unit": "%", "color": ORANGE, "band": True}], fixed_max=100)
         self.cpu_chart.pack(fill="x", padx=5, pady=(2, 0))
         self.net_chart = ChartPanel(self.tab_mon, "Трафік", [
-            {"key": "rx", "label": "RX", "unit": "Mbps", "color": VIOLET, "band": True},
+            {"key": "rx", "label": "RX", "unit": "Mbps", "color": "accent", "band": True},
             {"key": "tx", "label": "TX", "unit": "Mbps", "color": CYAN, "band": False}])
         self.net_chart.pack(fill="x", padx=5, pady=(0, 2))
         self._redraw_charts()
@@ -138,7 +137,7 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_block_ip = ctk.CTkEntry(dev_ctrl, placeholder_text="IP для блокування", width=150)
         self.dev_block_ip.pack(side="right", padx=5)
         self.dev_cards = StatRow(self.tab_dev, [
-            ("total", "Всього пристроїв", VIOLET, "", True),
+            ("total", "Всього пристроїв", "accent", "", True),
             ("online", "Онлайн", GOOD, "", True),
             ("offline", "Офлайн", BAD, "", False),
         ])
@@ -167,7 +166,7 @@ class FullMikroTikApp(ctk.CTk):
         self.tun_filter.set("Всі")
         self.tun_filter.pack(side="right", padx=5)
         self.tun_cards = StatRow(self.tab_vpn, [
-            ("total", "Всього тунелів / клієнтів", VIOLET, "", True),
+            ("total", "Всього тунелів / клієнтів", "accent", "", True),
             ("online", "Онлайн", GOOD, "", True),
             ("offline", "Офлайн / вимкнено", BAD, "", False),
         ])
@@ -215,7 +214,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_cards = StatRow(self.fw_analytics_frame, [
             ("wan", "Заблоковано з WAN", ORANGE, "", False),
             ("invalid", "Invalid-пакети", BAD, "", False),
-            ("ips", "IP-порушники", VIOLET, "", False),
+            ("ips", "IP-порушники", "accent", "", False),
             ("input", "Вхідні (input)", "#F5C518", "", False),
             ("forward", "Прохідні (forward)", CYAN, "", False),
             ("output", "Вихідні (output)", GOOD, "", False),
@@ -227,7 +226,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_report_box.pack(side="right", fill="y", padx=(6, 5), pady=2)
         self.fw_chart = ChartPanel(fw_mid, "Блокування", [
             {"key": "wan", "label": "WAN", "unit": "pkt", "color": ORANGE, "band": True},
-            {"key": "rest", "label": "решта", "unit": "pkt", "color": VIOLET, "band": False}], height=1.6)
+            {"key": "rest", "label": "решта", "unit": "pkt", "color": "accent", "band": False}], height=1.6)
         self.fw_chart.pack(side="left", fill="both", expand=True, padx=(5, 0), pady=2)
 
         self.fw_history_box = ctk.CTkTextbox(self.fw_history_frame, font=("Consolas", 11), wrap="none")
@@ -287,7 +286,7 @@ class FullMikroTikApp(ctk.CTk):
 
     def _build_log_area(self):
         self.log_box = ctk.CTkTextbox(self, height=80, corner_radius=10, font=("Consolas", 12))
-        self.log_box.pack(fill="both", expand=True, padx=15, pady=(4, 12))
+        self.log_box.pack(fill="x", padx=15, pady=(4, 12))
         self.log("Готово до роботи.")
 
     def _redraw_charts(self):
@@ -297,38 +296,45 @@ class FullMikroTikApp(ctk.CTk):
         self.net_chart.update_data(times, {"rx": [x[2] for x in snap], "tx": [x[3] for x in snap]})
 
     def _apply_modern_theme(self):
-        """Темні «картки» на майже чорному фоні, фіолетові акценти (як у сучасних дашбордах)."""
+        """Фон вікна й верхня панель беруть кольори поточної теми (день/ніч)."""
         self.configure(fg_color=_pair("bg"))
-        for frame in (self.top_frame, ):
-            frame.configure(fg_color=_pair("surface"))
-        self.tabs.configure(
-            fg_color=_pair("surface"),
-            segmented_button_fg_color=_pair("surface2"),
-            segmented_button_unselected_color=_pair("surface2"),
-            segmented_button_unselected_hover_color=_pair("border"),
-            text_color=_pair("text"),
-        )
-        for box in (self.dev_table_box, self.tun_box, self.fw_report_box, self.fw_history_box, self.fw_table_box, self.log_box, self.topology_view.details, self.topology_view.events):
-            box.configure(fg_color=_pair("surface2"), text_color=_pair("text"))
-        for card_row in (self.mon_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards):
-            card_row.apply_palette(ctk.get_appearance_mode())
-            for c in card_row.cards.values():
-                c.configure(fg_color=_pair("surface2"))
+        self.top_frame.configure(fg_color=_pair("surface"))
+
+    def _stat_rows(self):
+        return (self.mon_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards)
+
+    def _refresh_visuals(self):
+        """Перемальовує все, що малюється вручну (бічна панель, картки, графіки, схема)."""
+        fg, hover = accent_pair(self.settings["accent"], self.settings.get("custom_accent"))
+        restyle(self, fg, hover)
+        self.tabs.refresh()
+        for row in self._stat_rows():
+            row.apply_palette()
+        for chart in (self.cpu_chart, self.net_chart, self.fw_chart):
+            chart.set_accent()
         self._redraw_charts()
+        self._render_fw_analytics()
+        self.topology_view.redraw()
+
+    def open_appearance(self):
+        dlg = getattr(self, "_look_dlg", None)
+        if dlg is not None and dlg.winfo_exists():
+            dlg.lift()
+            return
+        self._look_dlg = AppearanceDialog(self, self.settings["theme"], self.settings["accent"],
+                                          self.settings["custom_accent"], self.change_theme, self.change_accent)
 
     def change_theme(self, mode):
         ctk.set_appearance_mode(mode.lower())
-        self._redraw_charts()
-        self.topology_view.redraw()
-        for row in (self.mon_cards, self.dev_cards, self.tun_cards, self.fw_cards, self.topology_view.cards):
-            row.apply_palette(mode)
-            for c in row.cards.values():
-                c.configure(fg_color=_pair("surface2"))
         self.settings["theme"] = mode
         save_settings(self.settings)
+        self._refresh_visuals()
 
-    def change_accent(self, choice):
-        fg, hover = ACCENT_COLORS[choice]
+    def change_accent(self, choice, custom_hex=None):
+        if custom_hex:
+            self.settings["custom_accent"] = custom_hex
+        fg, hover = accent_pair(choice, self.settings.get("custom_accent"))
+        set_accent(fg)
         self.accent_color = fg
         self.settings["accent"] = choice
         save_settings(self.settings)
@@ -344,13 +350,7 @@ class FullMikroTikApp(ctk.CTk):
             self.topo_live_btn.configure(fg_color=fg, hover_color=hover)
         if not self.tun_live_active:
             self.tun_live_btn.configure(fg_color=fg, hover_color=hover)
-        self.tun_filter.configure(selected_color=fg, selected_hover_color=hover)
-        for seg in (self.fw_view, self.fw_period):
-            seg.configure(selected_color=fg, selected_hover_color=hover)
-        self.tabs.configure(segmented_button_selected_color=fg, segmented_button_selected_hover_color=hover)
-        for menu in (self.color_menu, self.theme_menu, self.iface_menu, self.fw_table_menu):
-            menu.configure(fg_color=fg, button_color=hover, button_hover_color=hover)
-        self.dev_only_online.configure(fg_color=fg, hover_color=hover)
+        self._refresh_visuals()
 
     def log(self, text):
         self.after(0, lambda: (self.log_box.insert("end", f"> {text}\n"), self.log_box.see("end")))
