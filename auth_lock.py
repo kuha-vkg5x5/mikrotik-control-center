@@ -3,6 +3,8 @@ import json
 import hashlib
 import customtkinter as ctk
 from resources import set_window_icon
+from ui_style import round_widgets
+from ui_theme import DARK, LIGHT, VIOLET, VIOLET_HOVER, BAD
 
 LOCK_FILE = "app_lock.json"
 
@@ -37,6 +39,16 @@ class LoginWindow(ctk.CTk):
 
         btn_text = "Зберегти та увійти" if self.is_first_run else "Увійти"
         ctk.CTkButton(self, text=btn_text, width=180, command=self._submit).pack(pady=10)
+        self._style()
+        round_widgets(self)
+
+    def _style(self):
+        pair = lambda k: (LIGHT[k], DARK[k])
+        self.configure(fg_color=pair("bg"))
+        for w in self.winfo_children():
+            if isinstance(w, ctk.CTkButton):
+                w.configure(fg_color=VIOLET, hover_color=VIOLET_HOVER)
+        self.err_lbl.configure(text_color=BAD)
 
     def _submit(self):
         p1 = self.pass1.get()
