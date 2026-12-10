@@ -6,11 +6,13 @@ if not exist dist\micro.exe (
     exit /b 1
 )
 set ISCC=
-for %%P in ("%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" "%ProgramFiles%\Inno Setup 6\ISCC.exe" "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe") do (
-    if exist %%P set ISCC=%%~P
+for %%V in (7 6) do (
+    for %%B in ("%ProgramFiles%" "%ProgramFiles(x86)%" "%LOCALAPPDATA%\Programs") do (
+        if not defined ISCC if exist "%%~B\Inno Setup %%V\ISCC.exe" set "ISCC=%%~B\Inno Setup %%V\ISCC.exe"
+    )
 )
-if "%ISCC%"=="" (
-    echo [ПОМИЛКА] Inno Setup 6 не знайдено. Встановіть з https://jrsoftware.org/isdl.php
+if not defined ISCC (
+    echo [ПОМИЛКА] Inno Setup не знайдено. Встановіть з https://jrsoftware.org/isdl.php
     exit /b 1
 )
 "%ISCC%" installer.iss
