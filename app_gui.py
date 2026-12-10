@@ -65,6 +65,7 @@ class FullMikroTikApp(ctk.CTk):
         self._tunnel_prev = None
         self.inet_state = {"last_ok": None, "events": []}   # історія перепадів інтернету
         self.inet_router = None
+        self.inet_details = []
         self._dev_rows, self.dev_sel_ip, self.tun_sel_key = [], None, None
         self.inet_file = None
         self._inet_saved = 0.0
@@ -75,7 +76,7 @@ class FullMikroTikApp(ctk.CTk):
         self._build_top_bar()
         self._build_info_bar()
         self._build_tabs()
-        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.dev_ping_btn,
+        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.dev_ping_btn,
                                 self.dev_ping_all_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._build_log_area()
         self._apply_modern_theme()
@@ -124,7 +125,7 @@ class FullMikroTikApp(ctk.CTk):
         self.iface_menu.pack(side="left", padx=5)
         self.mon_btn = ctk.CTkButton(mon_top, text="Запустити графіки (2с)", width=180, command=self.toggle_monitoring)
         self.mon_btn.pack(side="left", padx=5)
-        self.inet_panel = InternetPanel(self.tab_mon, self.open_internet)
+        self.inet_panel = InternetPanel(self.tab_mon, self.open_internet, self.refresh_internet_now)
         self.inet_panel.pack(fill="x", padx=5, pady=(2, 2))
         self.mon_cards = StatRow(self.tab_mon, [
             ("cpu", "CPU", ORANGE, "%", False),
@@ -451,21 +452,37 @@ class FullMikroTikApp(ctk.CTk):
         self._inet_gen += 1
         threading.Thread(target=self._internet_loop, args=(self._inet_gen,), daemon=True).start()
 
+    def refresh_internet_now(self):
+        """Кнопка «Перевірити зараз»: одразу перевіряє інтернет і пише в журнал програми, що відповів роутер."""
+        if not self.is_connected:
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
+            return
+        self.inet_panel.set_checking()
+        gen = self._inet_gen
+        self._run_bg(self._internet_check, gen, True)
+
+    def _internet_check(self, gen, manual=False):
+        try:
+            status = self.mt.get_internet_status()
+        except Exception as e:
+            self.log(f"Помилка перевірки інтернету: {e}")
+            self.after(0, self.inet_panel.done_checking)
+            return
+        self.after(0, lambda: self._apply_internet(status, gen, manual))
+
     def _internet_loop(self, gen):
         while gen == self._inet_gen and self.is_connected:
-            try:
-                status = self.mt.get_internet_status()
-                self.after(0, lambda st=status, g=gen: self._apply_internet(st, g))
-            except Exception as e:
-                self.log(f"Помилка перевірки інтернету: {e}")
+            self._internet_check(gen)
             for _ in range(10):                      # пауза 10 с, але швидко реагуємо на відключення
                 if gen != self._inet_gen or not self.is_connected:
                     return
                 time.sleep(1)
 
-    def _apply_internet(self, status, gen):
+    def _apply_internet(self, status, gen, manual=False):
+        self.inet_panel.done_checking()
         if gen != self._inet_gen:                    # результат від старого підключення
             return
+        self.inet_details = list(status.get("details", []))
         name = status["router_name"]
         if name != self.inet_router:                 # інший роутер -> окремий файл історії
             self.inet_router = name
@@ -476,6 +493,11 @@ class FullMikroTikApp(ctk.CTk):
         self.inet_state, changed = inet.record(self.inet_state, status["online"], now)
         if changed and had_events:
             self.log("Інтернет ВІДНОВЛЕНО." if status["online"] else f"Інтернет ЗНИК: {status['reason']}")
+        if manual or (changed and not status["online"]):     # діагностика: що саме відповів роутер
+            for line in status.get("details", []):
+                self.log(line)
+        if manual:
+            self.log("Перевірка інтернету: " + ("є" if status["online"] else "НЕМАЄ — " + status["reason"]))
         if changed or now - self._inet_saved > 60:
             inet.save_state(self.inet_file, self.inet_state)
             self._inet_saved = now
@@ -489,7 +511,8 @@ class FullMikroTikApp(ctk.CTk):
                     dlg.destroy()
             except Exception:
                 pass
-        self._inet_dlg = InternetDialog(self, lambda: self.inet_state, self._load_router_logs)
+        self._inet_dlg = InternetDialog(self, lambda: self.inet_state, self._load_router_logs,
+                                        lambda: self.inet_details)
 
     def _load_router_logs(self):
         if not self.is_connected:

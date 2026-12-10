@@ -1,4 +1,5 @@
 """Стан інтернету на роутері: розбір ping/маршрутів, історія перепадів, формати часу. Без GUI й мережі."""
+import ipaddress
 import json
 import os
 import re
@@ -48,6 +49,18 @@ def summarize_ping(replies):
     return {"sent": sent, "received": received, "avg_ms": avg}
 
 
+def describe_replies(replies, limit=220):
+    """Коротко, що саме відповів роутер на ping (для діагностики): кількість і перша відповідь."""
+    replies = list(replies or [])
+    if not replies:
+        return "роутер не повернув жодної відповіді"
+    first = ", ".join(f"{k}={v}" for k, v in replies[0].items()) if isinstance(replies[0], dict) else str(replies[0])
+    last = replies[-1] if isinstance(replies[-1], dict) else {}
+    got = f"отримано {last.get('received', '?')} з {last.get('sent', '?')}"
+    text = f"{len(replies)} запис(ів), {got}; перший: {first}"
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 def default_route(routes):
     """Активний маршрут за замовчуванням 0.0.0.0/0: {'active', 'gateway', 'interface'} або None."""
     best = None
@@ -62,11 +75,52 @@ def default_route(routes):
     return best
 
 
-def evaluate(pings, routes):
-    """pings: {адреса: summarize_ping(...)}. Повертає стан інтернету з причиною, якщо його немає."""
+MAX_CONNECTIONS_SCANNED = 5000
+
+
+def _is_public(ip):
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
+
+
+def public_traffic(connections):
+    """Пасивна ознака інтернету: з'єднання клієнтів із ЗОВНІШНІМИ адресами, на які вже прийшли відповіді.
+
+    Корисно, коли провайдер блокує ICMP (пінг не відповідає, а сайти працюють).
+    Повертає {'count': N, 'example': 'ip:port' або ''}.
+    """
+    count, example = 0, ""
+    for c in list(connections or [])[:MAX_CONNECTIONS_SCANNED]:
+        if not isinstance(c, dict):
+            continue
+        dst = str(c.get("dst-address", ""))
+        host = dst.rsplit(":", 1)[0] if dst.count(":") == 1 else dst
+        if not _is_public(host):
+            continue
+        try:
+            replied = int(c.get("repl-bytes", 0) or 0) > 0
+        except (TypeError, ValueError):
+            replied = False
+        if replied or _truthy(c.get("assured")) or str(c.get("tcp-state", "")).lower() == "established":
+            count += 1
+            example = example or dst
+    return {"count": count, "example": example}
+
+
+def evaluate(pings, routes, traffic=None):
+    """pings: {адреса: summarize_ping(...)}; traffic: public_traffic(...) або None.
+
+    Інтернет є, якщо відповів ping АБО (маршрут за замовчуванням активний і клієнти мають живі відповіді
+    від зовнішніх адрес). Поле 'via': 'ping' / 'traffic' / ''.
+    """
     route = default_route(routes)
     ok = {t: p for t, p in pings.items() if p.get("received", 0) > 0}
-    online = bool(ok)
+    via = "ping" if ok else ""
+    if not ok and route and route["active"] and traffic and traffic.get("count", 0) > 0:
+        via = "traffic"
+    online = bool(via)
     rtts = [p["avg_ms"] for p in ok.values() if p.get("avg_ms") is not None]
     if online:
         reason = ""
@@ -76,7 +130,7 @@ def evaluate(pings, routes):
         reason = "маршрут за замовчуванням неактивний (WAN не працює)"
     else:
         reason = "пакети до інтернету не проходять (ping без відповіді)"
-    return {"online": online, "ping_ms": round(min(rtts), 1) if rtts else None,
+    return {"online": online, "via": via, "ping_ms": round(min(rtts), 1) if rtts else None,
             "gateway": route["gateway"] if route else "", "route_active": bool(route and route["active"]),
             "reason": reason}
 
@@ -182,7 +236,10 @@ def status_lines(status, state, now):
         return "Інтернет: невідомо", "Підключіться до роутера"
     if status["online"]:
         ping = f" · пінг {status['ping_ms']} мс" if status.get("ping_ms") is not None else ""
-        main = "Інтернет: є" + ping
+        if status.get("via") == "traffic":
+            main = "Інтернет: є (за трафіком клієнтів; ICMP-пінг роутера блокується)"
+        else:
+            main = "Інтернет: є" + ping
         last = "зараз"
     else:
         main = "Інтернет: НЕМАЄ" + (f" — {status['reason']}" if status.get("reason") else "")

@@ -115,3 +115,43 @@ def test_state_roundtrip_and_corrupt(tmp_path):
 def test_internet_path(tmp_path):
     assert inet.internet_path("My Router!", str(tmp_path)).endswith("internet_My_Router.json")
     assert inet.internet_path("", str(tmp_path)).endswith("internet_router.json")
+
+
+def test_describe_replies():
+    assert "жодної" in inet.describe_replies([])
+    d = inet.describe_replies([{"host": "8.8.8.8", "time": "5ms", "sent": "1", "received": "1"}])
+    assert "1 запис" in d and "отримано 1 з 1" in d and "host=8.8.8.8" in d
+    assert len(inet.describe_replies([{"x": "y" * 500}])) <= 220
+    assert "?" in inet.describe_replies([{"a": 1}])
+
+
+def test_public_traffic():
+    conns = [
+        {"dst-address": "142.250.1.1:443", "repl-bytes": "5000", "protocol": "tcp"},
+        {"dst-address": "10.0.0.9:80", "repl-bytes": "100"},                       # локальна адреса
+        {"dst-address": "8.8.8.8:53", "repl-bytes": "0", "tcp-state": "syn-sent"},  # відповіді ще не було
+        {"dst-address": "93.184.216.34:443", "tcp-state": "established"},
+        {"dst-address": "1.1.1.1:443", "assured": "true"},
+        {"dst-address": "169.254.1.1:80", "repl-bytes": "10"}, "junk", {"repl-bytes": "5"}]
+    r = inet.public_traffic(conns)
+    assert r == {"count": 3, "example": "142.250.1.1:443"}
+    assert inet.public_traffic(None) == {"count": 0, "example": ""}
+    assert inet.public_traffic([{"dst-address": "8.8.4.4", "repl-bytes": "x"}])["count"] == 0
+
+
+def test_evaluate_uses_traffic_when_ping_blocked():
+    lost = {"8.8.8.8": {"sent": 2, "received": 0, "avg_ms": None}}
+    route = [{"dst-address": "0.0.0.0/0", "gateway": "1.2.3.4", "active": True}]
+    s = inet.evaluate(lost, route, {"count": 4, "example": "x"})
+    assert s["online"] and s["via"] == "traffic" and s["ping_ms"] is None
+    assert not inet.evaluate(lost, route, {"count": 0, "example": ""})["online"]
+    assert not inet.evaluate(lost, route, None)["online"]
+    # без активного маршруту трафік не рахується
+    assert not inet.evaluate(lost, [], {"count": 4, "example": "x"})["online"]
+    ok = {"8.8.8.8": {"sent": 1, "received": 1, "avg_ms": 5.0}}
+    assert inet.evaluate(ok, route, {"count": 9, "example": "x"})["via"] == "ping"
+
+
+def test_status_text_for_traffic_mode():
+    main, _ = inet.status_lines({"online": True, "via": "traffic", "ping_ms": None, "reason": ""}, {"events": []}, 1)
+    assert "за трафіком" in main

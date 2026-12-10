@@ -11,6 +11,11 @@ class Api:
             raise data
         return iter(data)
 
+    def rawCmd(self, cmd, *words):
+        if self.tables.get("rawCmd_error"):
+            raise RuntimeError("rawCmd boom")
+        return iter([r for r in self.tables.get(("ip", "route"), []) if r.get("dst-address") == "0.0.0.0/0"])
+
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw.get("address")))
         result = self.ping(kw.get("address"))
@@ -80,3 +85,39 @@ def test_ping_host_ok_lost_and_errors():
     assert err["status"] == "error" and "no such item" in err["note"]
     bad_mt = make(BASE, lambda a: GOOD)
     assert bad_mt.ping_host("bad host;")["status"] == "error" and bad_mt.api.calls == []
+
+
+def test_status_has_diagnostic_details():
+    s = make(BASE, lambda a: LOST).get_internet_status()
+    assert s["details"][0].startswith("ping 8.8.8.8:") and any("маршрутів" in d for d in s["details"])
+    err = make(BASE, lambda a: RuntimeError("boom")).get_internet_status()
+    assert "помилка роутера — boom" in err["details"][0]
+
+
+def test_route_read_falls_back_to_full_table_and_reports_errors():
+    t = dict(BASE); t["rawCmd_error"] = True
+    s = make(t, lambda a: GOOD).get_internet_status()
+    assert s["gateway"] == "9.9.9.9"                      # запасний шлях спрацював
+    assert any("маршрутів 0.0.0.0/0: 1" in d for d in s["details"])
+    broken = {("ip", "route"): RuntimeError("table boom"), ("system", "identity"): [], "rawCmd_error": True}
+    s = make(broken, lambda a: LOST).get_internet_status()
+    assert any("не вдалося прочитати" in d and "table boom" in d for d in s["details"])
+    assert "маршруту" in s["reason"]
+
+
+def test_blocked_icmp_but_client_traffic_means_online():
+    t = dict(BASE)
+    t[("ip", "firewall", "connection")] = [{"dst-address": "142.250.1.1:443", "repl-bytes": "900"}]
+    s = make(t, lambda a: LOST).get_internet_status()
+    assert s["online"] and s["via"] == "traffic"
+    assert any("з'єднань із зовнішніми адресами" in d and "1" in d for d in s["details"])
+
+
+def test_no_connections_table_still_offline_and_reported():
+    s = make(BASE, lambda a: LOST).get_internet_status()       # таблиці з'єднань у фейку немає -> KeyError
+    assert not s["online"] and any("таблиця з'єднань" in d for d in s["details"])
+
+
+def test_connections_not_read_when_ping_ok():
+    mt = make(BASE, lambda a: GOOD)
+    assert mt.get_internet_status()["via"] == "ping"

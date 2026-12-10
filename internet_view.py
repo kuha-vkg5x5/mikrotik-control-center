@@ -24,7 +24,7 @@ def _pair(key):
 class InternetPanel(ctk.CTkFrame):
     """Компактна смужка: індикатор, статус, «востаннє був» і кнопка відкриття історії та логів."""
 
-    def __init__(self, master, on_open):
+    def __init__(self, master, on_open, on_refresh=None):
         super().__init__(master, corner_radius=18, fg_color=_pair("surface"))
         self.dot = ctk.CTkLabel(self, text=DOT, font=ui_font(26, "bold"), text_color=UNKNOWN, width=34)
         self.dot.pack(side="left", padx=(14, 4), pady=6)
@@ -35,10 +35,21 @@ class InternetPanel(ctk.CTkFrame):
         self.extra = ctk.CTkLabel(text, text="", font=ui_font(12), anchor="w", text_color=_pair("muted"))
         self.extra.pack(fill="x")
         self.open_btn = ctk.CTkButton(self, text="Історія й логи", width=130, command=on_open)
-        self.open_btn.pack(side="right", padx=14)
+        self.open_btn.pack(side="right", padx=(4, 14))
+        self.refresh_btn = ctk.CTkButton(self, text="Перевірити зараз", width=150, command=on_refresh or (lambda: None))
+        self.refresh_btn.pack(side="right", padx=4)
         self.reset()
 
+    def set_checking(self):
+        """Показує, що перевірка йде (кнопка вимкнена, щоб не запускати кілька разів поспіль)."""
+        self.extra.configure(text="Перевірка… (до 5 секунд)")
+        self.refresh_btn.configure(state="disabled", text="Перевірка…")
+
+    def done_checking(self):
+        self.refresh_btn.configure(state="normal", text="Перевірити зараз")
+
     def reset(self):
+        self.done_checking()
         self.set_status(None, {}, time.time())
 
     def set_status(self, status, state, now):
@@ -56,21 +67,21 @@ class InternetDialog(ctk.CTkToplevel):
     (викликається у фоновому потоці).
     """
 
-    def __init__(self, parent, get_state, load_logs):
+    def __init__(self, parent, get_state, load_logs, get_details=lambda: []):
         super().__init__(parent)
         self.title("Інтернет і логи")
         self.geometry("860x600")
         self.minsize(640, 420)
         self.configure(fg_color=_pair("bg"))
         self.transient(parent)
-        self._get_state, self._load_logs = get_state, load_logs
+        self._get_state, self._load_logs, self._get_details = get_state, load_logs, get_details
         self._logs, self._loading = [], False
 
         card = ctk.CTkFrame(self, corner_radius=24, fg_color=_pair("surface"))
         card.pack(fill="both", expand=True, padx=12, pady=12)
         self.banner = GradientBanner(card, "Інтернет і логи", "◉", subtitle="Перепади зв'язку та журнал роутера")
         self.banner.pack(fill="x", padx=12, pady=(12, 8))
-        self.page = ctk.CTkSegmentedButton(card, values=["Перепади", "Логи роутера"], command=self._show_page)
+        self.page = ctk.CTkSegmentedButton(card, values=["Перепади", "Логи роутера", "Діагностика"], command=self._show_page)
         self.page.set("Перепади")
         self.page.pack(anchor="w", padx=16, pady=(0, 6))
 
@@ -78,6 +89,7 @@ class InternetDialog(ctk.CTkToplevel):
         self.body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self._build_outages()
         self._build_logs()
+        self._build_diag()
         self.restyle()
         self._render_outages()
         self._show_page("Перепади")
@@ -98,6 +110,20 @@ class InternetDialog(ctk.CTkToplevel):
             text="Перепади записуються, поки програма запущена й підключена до роутера. "
                  "Що було, коли програма вимкнена, дивіться в «Логи роутера».")
         self.out_note.pack(fill="x", padx=6, pady=(4, 0))
+
+    def _build_diag(self):
+        self.diag_frame = ctk.CTkFrame(self.body, fg_color="transparent")
+        ctk.CTkLabel(self.diag_frame, anchor="w", font=ui_font(12), text_color=_pair("muted"), wraplength=780,
+                     justify="left", text="Що відповів роутер під час останньої перевірки. Текст можна виділити й "
+                     "скопіювати (Ctrl+C).").pack(fill="x", padx=6, pady=(0, 4))
+        self.diag_box = ctk.CTkTextbox(self.diag_frame, font=mono_font(12), wrap="word")
+        self.diag_box.pack(fill="both", expand=True, padx=4)
+
+    def _render_diag(self):
+        lines = self._get_details()
+        self.diag_box.delete("1.0", "end")
+        self.diag_box.insert("end", "\n\n".join(lines) if lines else
+                             "Ще немає даних. Підключіться до роутера й натисніть «Перевірити зараз».")
 
     def _build_logs(self):
         self.log_frame = ctk.CTkFrame(self.body, fg_color="transparent")
@@ -122,7 +148,11 @@ class InternetDialog(ctk.CTkToplevel):
     def _show_page(self, name):
         self.out_frame.pack_forget()
         self.log_frame.pack_forget()
-        if name == "Перепади":
+        self.diag_frame.pack_forget()
+        if name == "Діагностика":
+            self._render_diag()
+            self.diag_frame.pack(fill="both", expand=True)
+        elif name == "Перепади":
             self._render_outages()
             self.out_frame.pack(fill="both", expand=True)
         else:

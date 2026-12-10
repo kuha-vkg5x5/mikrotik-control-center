@@ -10,7 +10,7 @@ from router_info import parse_router_info
 from netmodel import build_device_list, enrich_devices
 from tunnels import build_tunnel_rows
 from app_paths import data_path
-from internet_status import PING_TARGETS, evaluate, summarize_ping
+from internet_status import PING_TARGETS, describe_replies, evaluate, public_traffic, summarize_ping
 from router_logs import normalize as normalize_logs
 from ping_tool import parse_ping_result, normalize_host
 
@@ -198,21 +198,36 @@ class MikroTikManager:
         Другу адресу пінгуємо, лише якщо перша не відповіла (щоб не затримувати роутер).
         Повертає словник evaluate() + 'router_name'.
         """
-        pings = {}
+        pings, details = {}, []
         for target in targets:
             try:
                 with self.lock:
                     replies = list(self.api('/ping', address=target, count=2))
-            except Exception:
+                details.append(f"ping {target}: {describe_replies(replies)}")
+            except Exception as e:
                 replies = []
+                details.append(f"ping {target}: помилка роутера — {e}")
             pings[target] = summarize_ping(replies)
             if pings[target]["received"] > 0:
                 break
         with self.lock:
-            routes = self._try_list('ip', 'route')
+            routes, route_note = self._read_default_routes()
             identity = next(iter(self._try_list('system', 'identity')), {})
-        status = evaluate(pings, routes)
+        details.append(route_note)
+        traffic = None
+        if not any(p["received"] > 0 for p in pings.values()):      # ICMP мовчить: дивимось на трафік клієнтів
+            with self.lock:
+                try:
+                    conns = list(self.api.path('ip', 'firewall', 'connection'))
+                except Exception as e:
+                    conns = []
+                    details.append(f"таблиця з'єднань: не вдалося прочитати ({e})")
+            traffic = public_traffic(conns)
+            details.append(f"з'єднань із зовнішніми адресами, що відповідають: {traffic['count']}"
+                           + (f" (приклад {traffic['example']})" if traffic["example"] else ""))
+        status = evaluate(pings, routes, traffic)
         status["router_name"] = identity.get("name") or "router"
+        status["details"] = details
         return status
 
     def ping_host(self, address, count=4):
@@ -227,6 +242,25 @@ class MikroTikManager:
         except Exception as e:
             return parse_ping_result(None, error=e)
         return parse_ping_result(replies)
+
+    def _read_default_routes(self):
+        """Маршрути за замовчуванням: спершу запит із фільтром на роутері, інакше повна таблиця.
+        Повертає (список, текст для діагностики). Викликати під self.lock."""
+        errors = []
+        routes = None
+        for how in ("filter", "full"):
+            try:
+                if how == "filter":
+                    routes = list(self.api.rawCmd('/ip/route/print', '?dst-address=0.0.0.0/0'))
+                else:
+                    routes = [r for r in self.api.path('ip', 'route') if r.get('dst-address') == '0.0.0.0/0']
+                break
+            except Exception as e:
+                errors.append(f"{how}: {e}")
+        if routes is None:
+            return [], "маршрути: не вдалося прочитати (" + "; ".join(errors) + ")"
+        sample = "; ".join(f"gw={r.get('gateway')} active={r.get('active')} disabled={r.get('disabled')}" for r in routes[:3])
+        return routes, f"маршрутів 0.0.0.0/0: {len(routes)}" + (f" ({sample})" if sample else "")
 
     def get_router_logs(self, limit=500):
         """Останні записи журналу роутера (/log), старі першими."""
