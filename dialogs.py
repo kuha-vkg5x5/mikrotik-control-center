@@ -4,6 +4,7 @@ import customtkinter as ctk
 from resources import resource_path
 from banner import GradientBanner
 from ui_theme import BAD, DARK, LIGHT, ORANGE, accent_pair, get_accent
+from fonts import ui_font
 
 # Вид вікна -> (символ у кружечку, колір)
 KINDS = {
@@ -40,7 +41,7 @@ class ModernDialog(ctk.CTkToplevel):
         self.banner.pack(fill="x", padx=12, pady=(12, 0))
 
         ctk.CTkLabel(card, text=message, justify="left", anchor="w", wraplength=420,
-                     font=("Segoe UI", 13), text_color=_pair("text")).pack(fill="x", padx=24, pady=(16, 16))
+                     font=ui_font(13), text_color=_pair("text")).pack(fill="x", padx=24, pady=(16, 16))
 
         buttons = ctk.CTkFrame(card, fg_color="transparent")
         buttons.pack(pady=(0, 20))

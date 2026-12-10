@@ -6,6 +6,7 @@ import customtkinter as ctk
 from banner import GradientBanner
 from ui_apply import restyle
 from ui_theme import ACCENT_PRESETS, CUSTOM_ACCENT, DARK, DEFAULT_CUSTOM, LIGHT, accent_pair, get_accent, is_valid_hex
+from fonts import ui_font
 
 # значення в settings.json -> підпис у вікні
 THEME_LABELS = {"Light": "День", "Dark": "Ніч", "System": "Система"}
@@ -39,15 +40,15 @@ class AppearanceDialog(ctk.CTkToplevel):
 
         card = ctk.CTkFrame(self, corner_radius=24, fg_color=_pair("surface"))
         card.pack(fill="both", expand=True, padx=12, pady=12)
-        self.banner = GradientBanner(card, "Вигляд програми", "✦", subtitle="Зміни застосовуються одразу й запам'ятовуються")
+        self.banner = GradientBanner(card, "Вигляд програми", "✦", subtitle="Застосовується одразу")
         self.banner.pack(fill="x", padx=12, pady=(12, 14))
 
-        ctk.CTkLabel(card, text="Тема", font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=22)
+        ctk.CTkLabel(card, text="Тема", font=ui_font(13, "bold")).pack(anchor="w", padx=22)
         self.theme_btn = ctk.CTkSegmentedButton(card, values=list(THEME_LABELS.values()), command=self._theme_changed)
         self.theme_btn.set(THEME_LABELS.get(theme, "Ніч"))
         self.theme_btn.pack(fill="x", padx=22, pady=(6, 14))
 
-        ctk.CTkLabel(card, text="Колір акценту", font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=22)
+        ctk.CTkLabel(card, text="Колір акценту", font=ui_font(13, "bold")).pack(anchor="w", padx=22)
         self.swatches = {}
         grid = ctk.CTkFrame(card, fg_color="transparent")
         grid.pack(anchor="w", padx=18, pady=(6, 4))
@@ -57,14 +58,14 @@ class AppearanceDialog(ctk.CTkToplevel):
 
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.pack(fill="x", padx=22, pady=(8, 4))
-        ctk.CTkLabel(row, text="Свій колір:", font=("Segoe UI", 12), text_color=_pair("muted")).pack(side="left")
+        ctk.CTkLabel(row, text="Свій колір:", font=ui_font(12), text_color=_pair("muted")).pack(side="left")
         self.hex_in = ctk.CTkEntry(row, width=100, placeholder_text="#RRGGBB")
         self.hex_in.insert(0, self.custom_hex)
         self.hex_in.pack(side="left", padx=8)
         self.hex_in.bind("<Return>", lambda e: self._apply_hex())
         self.pick_btn = ctk.CTkButton(row, text="Палітра…", width=90, command=self._pick)
         self.pick_btn.pack(side="left")
-        self.err = ctk.CTkLabel(card, text="", text_color="#FF5555", font=("Segoe UI", 11))
+        self.err = ctk.CTkLabel(card, text="", text_color="#FF5555", font=ui_font(11))
         self.err.pack(anchor="w", padx=22)
 
         self.done_btn = ctk.CTkButton(card, text="Готово", width=120, height=34, corner_radius=17, command=self.destroy)
@@ -104,7 +105,7 @@ class AppearanceDialog(ctk.CTkToplevel):
         for name, btn in self.swatches.items():
             on = name == self.accent
             btn.configure(text="✓" if on else "", border_width=3 if on else 0,
-                          border_color=_pair("text"), text_color="#FFFFFF", font=("Segoe UI", 15, "bold"))
+                          border_color=_pair("text"), text_color="#FFFFFF", font=ui_font(15, "bold"))
 
     def _theme_changed(self, label):
         self._on_theme(LABEL_TO_THEME[label])

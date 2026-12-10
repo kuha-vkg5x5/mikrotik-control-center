@@ -21,9 +21,11 @@ from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag,
 from topology_view import TopologyView
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
+from fonts import apply_default_font, ui_font
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+apply_default_font()
 
 
 def _pair(key):
@@ -87,7 +89,7 @@ class FullMikroTikApp(ctk.CTk):
     def _build_info_bar(self):
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=15, pady=(0, 2))
-        self.info_lbl = ctk.CTkLabel(bar, text=NO_ROUTER_TEXT, font=("Segoe UI", 12), anchor="w")
+        self.info_lbl = ctk.CTkLabel(bar, text=NO_ROUTER_TEXT, font=ui_font(12), anchor="w")
         self.info_lbl.pack(side="left", padx=5)
         self.info_btn = ctk.CTkButton(bar, text="Детальніше", width=100, height=24, command=self.show_router_details)
         self.info_btn.pack(side="right", padx=5)
@@ -222,7 +224,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_cards.pack(fill="x", pady=(0, 4))
         fw_mid = ctk.CTkFrame(self.fw_analytics_frame, fg_color="transparent")
         fw_mid.pack(fill="both", expand=True)
-        self.fw_report_box = ctk.CTkTextbox(fw_mid, width=400, font=("Consolas", 11), wrap="word")
+        self.fw_report_box = ctk.CTkTextbox(fw_mid, width=400, font=ui_font(11), wrap="word")
         self.fw_report_box.pack(side="right", fill="y", padx=(6, 5), pady=2)
         self.fw_chart = ChartPanel(fw_mid, "Блокування", [
             {"key": "wan", "label": "WAN", "unit": "pkt", "color": ORANGE, "band": True},
@@ -232,7 +234,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_history_box = ctk.CTkTextbox(self.fw_history_frame, font=("Consolas", 11), wrap="none")
         self.fw_history_box.pack(fill="both", expand=True, padx=5, pady=4)
 
-        self.fw_summary_lbl = ctk.CTkLabel(self.fw_rules_frame, text="Активних з'єднань: -  |  У списку PY_BLOCKLIST: -", font=("Segoe UI", 13, "bold"))
+        self.fw_summary_lbl = ctk.CTkLabel(self.fw_rules_frame, text="Активних з'єднань: -  |  У списку PY_BLOCKLIST: -", font=ui_font(13, "bold"))
         self.fw_summary_lbl.pack(anchor="w", padx=8, pady=(2, 4))
         self.fw_table_box = ctk.CTkTextbox(self.fw_rules_frame, height=290, font=("Consolas", 11))
         self.fw_table_box.pack(fill="both", expand=True, padx=5, pady=4)
@@ -285,7 +287,7 @@ class FullMikroTikApp(ctk.CTk):
         self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.tun_refresh_btn, self.fw_export_btn]
 
     def _build_log_area(self):
-        self.log_box = ctk.CTkTextbox(self, height=80, corner_radius=10, font=("Consolas", 12))
+        self.log_box = ctk.CTkTextbox(self, height=80, corner_radius=10, font=ui_font(12))
         self.log_box.pack(fill="x", padx=15, pady=(4, 12))
         self.log("Готово до роботи.")
 

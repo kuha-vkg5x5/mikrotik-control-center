@@ -7,6 +7,11 @@ from matplotlib.figure import Figure
 
 from chart_data import average, bucketize, format_value, nice_ceiling, time_labels
 from ui_theme import get_accent, palette
+import matplotlib
+from fonts import UI_FONT, ui_font
+
+matplotlib.rcParams["font.family"] = "serif"
+matplotlib.rcParams["font.serif"] = [UI_FONT, "DejaVu Serif"]
 
 BUCKETS = 36
 
@@ -33,11 +38,11 @@ class ChartPanel(ctk.CTkFrame):
             cell = ctk.CTkFrame(self.legend, fg_color="transparent")
             cell.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 14, 0))
             self.legend.columnconfigure(i, weight=1, uniform="legend")
-            marker = ctk.CTkLabel(cell, text="▬", text_color=self._color(s), font=("Segoe UI", 14, "bold"), width=18)
+            marker = ctk.CTkLabel(cell, text="▬", text_color=self._color(s), font=ui_font(14, "bold"), width=18)
             marker.pack(side="left")
             self._markers.append(marker)
-            ctk.CTkLabel(cell, text=f"Avg. {s['label']}", font=("Segoe UI", 12), text_color="#8E8EA0").pack(side="left")
-            val = ctk.CTkLabel(cell, text="-", font=("Segoe UI", 13, "bold"))
+            ctk.CTkLabel(cell, text=f"Avg. {s['label']}", font=ui_font(12), text_color="#8E8EA0").pack(side="left")
+            val = ctk.CTkLabel(cell, text="-", font=ui_font(13, "bold"))
             val.pack(side="right")
             dots = tk.Canvas(cell, height=12, highlightthickness=0, bd=0)
             dots.pack(side="left", fill="x", expand=True, padx=8)

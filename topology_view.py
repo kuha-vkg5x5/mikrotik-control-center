@@ -9,6 +9,7 @@ from netmodel import (build_topology, device_label, diff_devices, event_tag,
 from topology_layout import layout_topology
 from stat_cards import StatRow
 from ui_theme import DARK as _D, LIGHT as _L, get_accent, mix
+from fonts import ui_font
 
 ONLINE = "#2ECC71"
 OFFLINE = "#E74C3C"
@@ -47,9 +48,9 @@ class TopologyView(ctk.CTkFrame):
         side = ctk.CTkFrame(middle, fg_color="transparent", width=300)
         side.pack(side="right", fill="y", padx=(0, 5), pady=2)
         side.pack_propagate(False)
-        self.details = ctk.CTkTextbox(side, font=("Consolas", 12), wrap="word")
+        self.details = ctk.CTkTextbox(side, font=ui_font(12), wrap="word")
         self.details.pack(fill="both", expand=True, pady=(0, 5))
-        self.events = ctk.CTkTextbox(side, height=125, font=("Consolas", 11), wrap="word")
+        self.events = ctk.CTkTextbox(side, height=125, font=ui_font(11), wrap="word")
         self.events.pack(fill="x")
         for tag, color in (("good", ONLINE), ("bad", OFFLINE), ("warn", WARN)):
             self.events.tag_config(tag, foreground=color)
@@ -103,7 +104,7 @@ class TopologyView(ctk.CTkFrame):
         if w < 80 or h < 80:
             return
         if not self.topology:
-            c.create_text(w / 2, h / 2, text=HINT, fill=pal["muted"], font=("Segoe UI", 12))
+            c.create_text(w / 2, h / 2, text=HINT, fill=pal["muted"], font=ui_font(12))
             return
 
         self.layout = layout_topology(self.topology, w, h)
@@ -124,8 +125,8 @@ class TopologyView(ctk.CTkFrame):
         rx, ry = nodes["router"]
         rr = int(r * 1.35)
         c.create_oval(rx - rr, ry - rr, rx + rr, ry + rr, fill=get_accent(), outline="#FFFFFF", width=2)
-        c.create_text(rx, ry, text="GW", fill="#FFFFFF", font=("Segoe UI", max(9, rr // 2), "bold"))
-        c.create_text(rx, ry + rr + 10, text=self.topology["router"][:22], fill=pal["text"], font=("Segoe UI", 9, "bold"))
+        c.create_text(rx, ry, text="GW", fill="#FFFFFF", font=ui_font(max(9, rr // 2), "bold"))
+        c.create_text(rx, ry + rr + 10, text=self.topology["router"][:22], fill=pal["text"], font=ui_font(9, "bold"))
 
         # порти
         pr = max(6, int(r * 0.55))
@@ -133,7 +134,7 @@ class TopologyView(ctk.CTkFrame):
             x, y = nodes[pid]
             c.create_oval(x - pr, y - pr, x + pr, y + pr, fill=PORT_COLORS.get(port["kind"], "#6C757D"), outline=pal["bg"], width=2)
             c.create_text(x, y + pr + 9, text=f"{port['name']} ({port['online']}/{len(port['devices'])})",
-                          fill=pal["muted"], font=("Segoe UI", 8))
+                          fill=pal["muted"], font=ui_font(8))
 
         # пристрої
         for did, dev in dev_by_id.items():
@@ -144,15 +145,15 @@ class TopologyView(ctk.CTkFrame):
             if selected:
                 c.create_oval(x - r - 5, y - r - 5, x + r + 5, y + r + 5, outline=pal["text"], width=2)
             c.create_oval(x - r, y - r, x + r, y + r, fill=pal["node"], outline=color, width=3)
-            c.create_text(x, y, text=dev.get("short", "?"), fill=pal["text"], font=("Segoe UI", font_size, "bold"))
-            c.create_text(x, y + r + 9, text=device_label(dev), fill=pal["text"] if online else pal["muted"], font=("Segoe UI", 8))
+            c.create_text(x, y, text=dev.get("short", "?"), fill=pal["text"], font=ui_font(font_size, "bold"))
+            c.create_text(x, y + r + 9, text=device_label(dev), fill=pal["text"] if online else pal["muted"], font=ui_font(8))
             self._hits.append((did, x, y, r + 4))
 
         # легенда
         for i, (color, text) in enumerate(((ONLINE, "онлайн"), (OFFLINE, "офлайн"))):
             x = 12 + i * 78
             c.create_oval(x, h - 18, x + 10, h - 8, fill=color, outline=color)
-            c.create_text(x + 15, h - 13, text=text, fill=pal["muted"], font=("Segoe UI", 8), anchor="w")
+            c.create_text(x + 15, h - 13, text=text, fill=pal["muted"], font=ui_font(8), anchor="w")
 
     # ------------------------------------------------------------ події мишею
 

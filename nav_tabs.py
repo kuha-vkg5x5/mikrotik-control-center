@@ -8,6 +8,7 @@ import customtkinter as ctk
 
 from icons import draw_icon
 from ui_theme import DARK, LIGHT, get_accent, lighten, mix, palette
+from fonts import ui_font
 
 
 def _pair(key):
@@ -52,7 +53,7 @@ class _NavItem(tk.Canvas):
         color = accent if self.selected else pal["muted"]
         draw_icon(self, self.icon, color, size=20, x=18, y=(h - 20) / 2)
         self.create_text(48, h / 2, text=self.label, anchor="w", fill=pal["text"] if self.selected else pal["muted"],
-                         font=("Segoe UI", 11, "bold" if self.selected else "normal"))
+                         font=ui_font(11, "bold" if self.selected else "normal"))
 
     def _round(self, x1, y1, x2, y2, r, fill):
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
@@ -68,9 +69,9 @@ class NavTabs(ctk.CTkFrame):
         self.sidebar.pack_propagate(False)
         head = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         head.pack(fill="x", padx=16, pady=(16, 10))
-        self.brand = ctk.CTkLabel(head, text="MikroTik", font=("Segoe UI", 20, "bold"), anchor="w")
+        self.brand = ctk.CTkLabel(head, text="MikroTik", font=ui_font(20, "bold"), anchor="w")
         self.brand.pack(fill="x")
-        ctk.CTkLabel(head, text="Control Center", font=("Segoe UI", 11), anchor="w",
+        ctk.CTkLabel(head, text="Control Center", font=ui_font(11), anchor="w",
                      text_color=_pair("muted")).pack(fill="x")
         self.nav = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         self.nav.pack(fill="x", padx=6, pady=4)
@@ -82,7 +83,7 @@ class NavTabs(ctk.CTkFrame):
 
     def add(self, name, label=None, icon="monitor"):
         page = ctk.CTkFrame(self.content, corner_radius=20, fg_color=_pair("surface"))
-        title = ctk.CTkLabel(page, text=(label or name).upper(), font=("Segoe UI Light", 20), anchor="w",
+        title = ctk.CTkLabel(page, text=(label or name).upper(), font=ui_font(20), anchor="w",
                              text_color=_pair("muted"))
         title.pack(fill="x", padx=18, pady=(12, 0))
         item = _NavItem(self.nav, label or name, icon, lambda n=name: self.set(n))

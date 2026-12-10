@@ -6,6 +6,7 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
 from ui_theme import BAD, GOOD, delta_info, format_count, get_accent, gradient_for, palette
+from fonts import ui_font
 
 CARD_HEIGHT = 92          # при масштабі 100%
 RADIUS = 18
@@ -87,22 +88,22 @@ class StatCard(tk.Canvas):
             return
         s = self._scale
         vid = self.create_text(18 * s, 14 * s, text=self._text, anchor="nw", fill="#FFFFFF",
-                               font=("Segoe UI", 21, "bold"), tags="txt")
+                               font=ui_font(21, "bold"), tags="txt")
         x2 = self.bbox(vid)[2]
         if self.unit:
             uid = self.create_text(x2 + 5 * s, 25 * s, text=self.unit, anchor="nw", fill="#EDEBFF",
-                                   font=("Segoe UI", 10), tags="txt")
+                                   font=ui_font(10), tags="txt")
             x2 = self.bbox(uid)[2]
         if self._delta:
             text, color = self._delta
             tid = self.create_text(x2 + 18 * s, 24 * s, text=text, anchor="nw", fill=color,
-                                   font=("Segoe UI", 10, "bold"), tags="txt")
+                                   font=ui_font(10, "bold"), tags="txt")
             x1, y1, x3, y3 = self.bbox(tid)
             pill = self.create_rectangle(x1 - 7 * s, y1 - 2 * s, x3 + 7 * s, y3 + 2 * s, fill="#FFFFFF", outline="",
                                          tags="txt")
             self.tag_lower(pill, tid)
         self.create_text(18 * s, h - 14 * s, text=self.title, anchor="sw", fill="#F4F2FF",
-                         font=("Segoe UI", 10), tags="txt")
+                         font=ui_font(10), tags="txt")
 
     def apply_palette(self, mode=None):
         self.redraw()

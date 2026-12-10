@@ -6,6 +6,7 @@ from PIL import ImageTk
 
 from stat_cards import RADIUS, card_image
 from ui_theme import get_accent, gradient_for, palette
+from fonts import ui_font
 
 
 class GradientBanner(tk.Canvas):
@@ -35,11 +36,11 @@ class GradientBanner(tk.Canvas):
         r = 21 * s
         cx, cy = 22 * s + r, h / 2
         self.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#FFFFFF", outline="")
-        self.create_text(cx, cy - 1 * s, text=self.symbol, fill=c1, font=("Segoe UI", 18, "bold"))
+        self.create_text(cx, cy - 1 * s, text=self.symbol, fill=c1, font=ui_font(18, "bold"))
         tx = cx + r + 14 * s
         if self.subtitle:
             self.create_text(tx, h / 2 - 11 * s, text=self.title_text, anchor="w", fill="#FFFFFF",
-                             font=("Segoe UI", 15, "bold"))
-            self.create_text(tx, h / 2 + 12 * s, text=self.subtitle, anchor="w", fill="#F1EFFF", font=("Segoe UI", 10))
+                             font=ui_font(15, "bold"))
+            self.create_text(tx, h / 2 + 12 * s, text=self.subtitle, anchor="w", fill="#F1EFFF", font=ui_font(10))
         else:
-            self.create_text(tx, h / 2, text=self.title_text, anchor="w", fill="#FFFFFF", font=("Segoe UI", 15, "bold"))
+            self.create_text(tx, h / 2, text=self.title_text, anchor="w", fill="#FFFFFF", font=ui_font(15, "bold"))

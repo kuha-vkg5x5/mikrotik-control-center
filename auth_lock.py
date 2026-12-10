@@ -5,6 +5,7 @@ import customtkinter as ctk
 from resources import set_window_icon
 from ui_style import round_widgets
 from ui_theme import DARK, LIGHT, VIOLET, VIOLET_HOVER, BAD
+from fonts import apply_default_font, ui_font
 
 LOCK_FILE = "app_lock.json"
 
@@ -13,6 +14,7 @@ def _hash_password(password: str, salt: str) -> str:
 
 class LoginWindow(ctk.CTk):
     def __init__(self):
+        apply_default_font()
         super().__init__()
         set_window_icon(self)
         self.title("Авторизація — MikroTik Control Center")
@@ -22,7 +24,7 @@ class LoginWindow(ctk.CTk):
 
         self.is_first_run = not os.path.exists(LOCK_FILE)
         title_text = "Створіть пароль для входу" if self.is_first_run else "Введіть пароль доступу"
-        ctk.CTkLabel(self, text=title_text, font=("Segoe UI", 16, "bold")).pack(pady=(22, 12))
+        ctk.CTkLabel(self, text=title_text, font=ui_font(16, "bold")).pack(pady=(22, 12))
 
         self.pass1 = ctk.CTkEntry(self, placeholder_text="Пароль", show="*", width=240)
         self.pass1.pack(pady=6)
@@ -34,7 +36,7 @@ class LoginWindow(ctk.CTk):
             self.pass2.pack(pady=6)
             self.pass2.bind("<Return>", lambda e: self._submit())
 
-        self.err_lbl = ctk.CTkLabel(self, text="", text_color="#FF5555", font=("Segoe UI", 12))
+        self.err_lbl = ctk.CTkLabel(self, text="", text_color="#FF5555", font=ui_font(12))
         self.err_lbl.pack(pady=2)
 
         btn_text = "Зберегти та увійти" if self.is_first_run else "Увійти"
