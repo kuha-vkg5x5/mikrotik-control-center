@@ -7,9 +7,13 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
 from auth_lock import check_login
 from settings import load_settings, save_settings
+from router_info import format_router_summary, format_router_details
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+NO_ROUTER_TEXT = "Роутер: не підключено"
+
 
 class FullMikroTikApp(ctk.CTk):
     def __init__(self):
@@ -28,7 +32,9 @@ class FullMikroTikApp(ctk.CTk):
         self.rx_hist = deque([0.0] * 30, maxlen=30)
         self.tx_hist = deque([0.0] * 30, maxlen=30)
         self._build_top_bar()
+        self._build_info_bar()
         self._build_tabs()
+        self.styled_buttons.append(self.info_btn)
         self._build_log_area()
         self.theme_menu.set(self.settings["theme"])
         self.color_menu.set(self.settings["accent"])
@@ -52,6 +58,14 @@ class FullMikroTikApp(ctk.CTk):
         self.theme_menu.pack(side="right", padx=5)
         self.color_menu = ctk.CTkOptionMenu(top, values=["Blue", "Green", "MikroTik Orange"], width=125, command=self.change_accent)
         self.color_menu.pack(side="right", padx=5)
+
+    def _build_info_bar(self):
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.pack(fill="x", padx=15, pady=(0, 2))
+        self.info_lbl = ctk.CTkLabel(bar, text=NO_ROUTER_TEXT, font=("Segoe UI", 12), anchor="w")
+        self.info_lbl.pack(side="left", padx=5)
+        self.info_btn = ctk.CTkButton(bar, text="Детальніше", width=100, height=24, command=self.show_router_details)
+        self.info_btn.pack(side="right", padx=5)
 
     def _build_tabs(self):
         self.tabs = ctk.CTkTabview(self, height=430, corner_radius=10)
@@ -231,6 +245,7 @@ class FullMikroTikApp(ctk.CTk):
             self.conn_btn.configure(text="Підключитись", fg_color=self.accent_color)
             self.iface_menu.configure(values=["Спочатку підключіться"])
             self.iface_menu.set("Спочатку підключіться")
+            self.info_lbl.configure(text=NO_ROUTER_TEXT)
             self.log("Відключено.")
 
     def _connect_worker(self):
@@ -245,9 +260,28 @@ class FullMikroTikApp(ctk.CTk):
             if ifaces:
                 self.after(0, lambda: (self.iface_menu.configure(values=ifaces), self.iface_menu.set(ifaces[0])))
             self.log(f"Підключено до {self.host_in.get()}. Знайдено інтерфейсів: {len(ifaces)}")
+            self._fetch_router_info()
             self._fetch_devices()
         except Exception as e:
             self.log(f"Помилка підключення: {e}")
+
+    def _fetch_router_info(self, show_details=False):
+        try:
+            info = self.mt.get_router_info()
+        except Exception as e:
+            self.log(f"Помилка отримання інформації про роутер: {e}")
+            return
+        summary = "Роутер: " + format_router_summary(info)
+        details = format_router_details(info)
+
+        def update_ui():
+            self.info_lbl.configure(text=summary)
+            if show_details:
+                messagebox.showinfo("Інформація про роутер", details)
+        self.after(0, update_ui)
+
+    def show_router_details(self):
+        self._run_bg(self._fetch_router_info, True)
 
     def refresh_devices(self):
         self._run_bg(self._fetch_devices)

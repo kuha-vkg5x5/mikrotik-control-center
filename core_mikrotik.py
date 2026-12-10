@@ -6,6 +6,7 @@ import re
 import paramiko
 from jinja2 import Template
 from librouteros import connect
+from router_info import parse_router_info
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -77,6 +78,17 @@ class MikroTikManager:
     def get_interfaces(self):
         with self.lock:
             return [i.get('name') for i in list(self.api.path('interface')) if i.get('name')]
+
+    def get_router_info(self):
+        """Повертає словник з інформацією про роутер (ім'я, модель, версія, uptime, RAM...)."""
+        with self.lock:
+            resource = next(iter(self.api.path('system', 'resource')), {})
+            identity = next(iter(self.api.path('system', 'identity')), {})
+            try:
+                routerboard = next(iter(self.api.path('system', 'routerboard')), {})
+            except Exception:
+                routerboard = {}  # на віртуальних роутерах (CHR) цієї таблиці немає
+        return parse_router_info(resource, identity, routerboard)
 
     def get_monitoring_data(self, interface_name):
         with self.lock:
