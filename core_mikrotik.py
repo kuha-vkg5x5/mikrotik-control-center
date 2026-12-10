@@ -12,6 +12,7 @@ from tunnels import build_tunnel_rows
 from app_paths import data_path
 from internet_status import PING_TARGETS, evaluate, summarize_ping
 from router_logs import normalize as normalize_logs
+from ping_tool import parse_ping_result, normalize_host
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -213,6 +214,19 @@ class MikroTikManager:
         status = evaluate(pings, routes)
         status["router_name"] = identity.get("name") or "router"
         return status
+
+    def ping_host(self, address, count=4):
+        """Пінг клієнта з роутера (так працює й для пристроїв за NAT та всередині VPN). Не кидає виняток:
+        помилка роутера повертається як результат зі status='error'."""
+        host = normalize_host(address)
+        if not host:
+            return parse_ping_result(None, error=f"некоректна адреса: {address}")
+        try:
+            with self.lock:
+                replies = list(self.api('/ping', address=host, count=int(count)))
+        except Exception as e:
+            return parse_ping_result(None, error=e)
+        return parse_ping_result(replies)
 
     def get_router_logs(self, limit=500):
         """Останні записи журналу роутера (/log), старі першими."""

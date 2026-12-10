@@ -69,3 +69,14 @@ def test_router_logs_limit_and_normalize():
     assert [e["message"] for e in got] == ["m7", "m8", "m9"]
     assert mt.get_router_logs(limit=0)[0]["message"] == "m0"
     assert make({}, lambda a: GOOD).get_router_logs() == []
+
+
+def test_ping_host_ok_lost_and_errors():
+    mt = make(BASE, lambda a: [{"sent": "4", "received": "4", "time": "2ms"}])
+    r = mt.ping_host("10.0.0.5:80", count=4)
+    assert r["status"] == "ok" and mt.api.calls == [("/ping", "10.0.0.5")]
+    assert make(BASE, lambda a: LOST).ping_host("10.0.0.5")["status"] == "lost"
+    err = make(BASE, lambda a: RuntimeError("no such item")).ping_host("10.0.0.5")
+    assert err["status"] == "error" and "no such item" in err["note"]
+    bad_mt = make(BASE, lambda a: GOOD)
+    assert bad_mt.ping_host("bad host;")["status"] == "error" and bad_mt.api.calls == []

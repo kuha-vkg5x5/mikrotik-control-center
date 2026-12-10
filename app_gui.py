@@ -25,6 +25,8 @@ from fonts import apply_default_font, ui_font
 from app_paths import migrate_legacy
 import internet_status as inet
 from internet_view import InternetDialog, InternetPanel
+from ping_dialog import PingDialog
+from ping_tool import device_target, device_targets, tunnel_targets, tunnel_targets_all
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -63,6 +65,7 @@ class FullMikroTikApp(ctk.CTk):
         self._tunnel_prev = None
         self.inet_state = {"last_ok": None, "events": []}   # історія перепадів інтернету
         self.inet_router = None
+        self._dev_rows, self.dev_sel_ip, self.tun_sel_key = [], None, None
         self.inet_file = None
         self._inet_saved = 0.0
         self._inet_gen = 0                                  # номер поточного циклу перевірки (старі цикли самі зупиняються)
@@ -72,7 +75,8 @@ class FullMikroTikApp(ctk.CTk):
         self._build_top_bar()
         self._build_info_bar()
         self._build_tabs()
-        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn]
+        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.dev_ping_btn,
+                                self.dev_ping_all_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._build_log_area()
         self._apply_modern_theme()
         round_widgets(self)
@@ -144,6 +148,10 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_refresh_btn.pack(side="left", padx=5)
         self.dev_only_online = ctk.CTkCheckBox(dev_ctrl, text="Тільки ONLINE", command=self.refresh_devices)
         self.dev_only_online.pack(side="left", padx=10)
+        self.dev_ping_btn = ctk.CTkButton(dev_ctrl, text="Пінг вибраного", width=130, command=self.ping_selected_device)
+        self.dev_ping_btn.pack(side="left", padx=4)
+        self.dev_ping_all_btn = ctk.CTkButton(dev_ctrl, text="Пінг усіх онлайн", width=140, command=self.ping_all_devices)
+        self.dev_ping_all_btn.pack(side="left", padx=4)
         self.dev_block_btn = ctk.CTkButton(dev_ctrl, text="Заблокувати IP", width=120, fg_color="#D9534F", hover_color="#B52B27", command=self.block_selected_device)
         self.dev_block_btn.pack(side="right", padx=5)
         self.dev_block_ip = ctk.CTkEntry(dev_ctrl, placeholder_text="IP для блокування", width=150)
@@ -158,6 +166,8 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_table_box.pack(fill="both", expand=True, padx=5, pady=4)
         self.dev_table_box.tag_config("online", foreground=ONLINE_COLOR)
         self.dev_table_box.tag_config("offline", foreground=OFFLINE_COLOR)
+        self.dev_table_box.bind("<ButtonRelease-1>", self._dev_click)
+        self.dev_table_box.bind("<Double-Button-1>", lambda e: (self._dev_click(e), self.ping_selected_device()))
 
         topo_ctrl = ctk.CTkFrame(self.tab_topo, fg_color="transparent")
         topo_ctrl.pack(fill="x", pady=5)
@@ -174,6 +184,10 @@ class FullMikroTikApp(ctk.CTk):
         self.tun_refresh_btn.pack(side="left", padx=5)
         self.tun_live_btn = ctk.CTkButton(tun_ctrl, text="Автооновлення (5с)", width=150, command=self.toggle_tunnels_live)
         self.tun_live_btn.pack(side="left", padx=5)
+        self.tun_ping_btn = ctk.CTkButton(tun_ctrl, text="Пінг вибраного", width=130, command=self.ping_selected_tunnel)
+        self.tun_ping_btn.pack(side="left", padx=4)
+        self.tun_ping_all_btn = ctk.CTkButton(tun_ctrl, text="Пінг усіх онлайн", width=140, command=self.ping_all_tunnels)
+        self.tun_ping_all_btn.pack(side="left", padx=4)
         self.tun_filter = ctk.CTkSegmentedButton(tun_ctrl, values=["Всі", *PROTOCOLS], command=lambda v: self._render_tunnels())
         self.tun_filter.set("Всі")
         self.tun_filter.pack(side="right", padx=5)
@@ -188,6 +202,8 @@ class FullMikroTikApp(ctk.CTk):
         self.tun_box.tag_config("online", foreground=ONLINE_COLOR)
         self.tun_box.tag_config("offline", foreground=OFFLINE_COLOR)
         self.tun_box.tag_config("disabled", foreground="#8E8EA0")
+        self.tun_box.bind("<ButtonRelease-1>", self._tun_click)
+        self.tun_box.bind("<Double-Button-1>", lambda e: (self._tun_click(e), self.ping_selected_tunnel()))
         self._render_tunnels()
 
         fw_ctrl = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
@@ -326,6 +342,8 @@ class FullMikroTikApp(ctk.CTk):
             chart.set_accent()
         self._redraw_charts()
         self._render_fw_analytics()
+        self._restore_dev_selection()
+        self._restore_tun_selection(self._tun_rows())
         self.topology_view.redraw()
 
     def open_appearance(self):
@@ -533,6 +551,8 @@ class FullMikroTikApp(ctk.CTk):
         for tag, text in rows:
             box.insert("end", DOT + " ", tag)
             box.insert("end", text + "\n")
+        self._dev_rows = list(rows)
+        self._restore_dev_selection()
 
     def refresh_topology_once(self):
         self._run_bg(self._fetch_topology)
@@ -615,6 +635,104 @@ class FullMikroTikApp(ctk.CTk):
         for r in rows:
             box.insert("end", "● ", row_tag(r))
             box.insert("end", row_text(r) + "\n")
+        self._restore_tun_selection(rows)
+
+    # ---------- вибір рядка й пінг ----------
+    HEADER_LINES = 2                                  # у таблицях зверху заголовок і роздільник
+
+    @staticmethod
+    def _line_at(box, event):
+        try:
+            return int(box._textbox.index(f"@{event.x},{event.y}").split(".")[0])
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _mark_line(box, line):
+        """Підсвічує один рядок таблиці (line=0 — зняти підсвітку)."""
+        t = box._textbox
+        t.tag_config("sel_row", background="#3A3F5C" if ctk.get_appearance_mode() == "Dark" else "#D9D4F7")
+        t.tag_remove("sel_row", "1.0", "end")
+        if line:
+            t.tag_add("sel_row", f"{line}.0", f"{line}.end+1c")
+            t.tag_lower("sel_row")
+
+    def _dev_click(self, event):
+        box = self.dev_table_box
+        line = self._line_at(box, event)
+        t = device_target(box.get(f"{line}.0", f"{line}.end")) if line > self.HEADER_LINES else None
+        self.dev_sel_ip = t["host"] if t else None
+        self._mark_line(box, line if t else 0)
+
+    def _restore_dev_selection(self):
+        line = 0
+        for i, (_tag, text) in enumerate(self._dev_rows):
+            t = device_target(text)
+            if t and t["host"] == self.dev_sel_ip:
+                line = self.HEADER_LINES + 1 + i
+        self._mark_line(self.dev_table_box, line)
+
+    def _tun_rows(self):
+        return filter_rows(self.tunnel_rows, self.tun_filter.get())
+
+    def _tun_click(self, event):
+        line = self._line_at(self.tun_box, event)
+        rows = self._tun_rows()
+        i = line - self.HEADER_LINES - 1
+        if 0 <= i < len(rows):
+            self.tun_sel_key = rows[i]["key"]
+            self._mark_line(self.tun_box, line)
+        else:
+            self.tun_sel_key = None
+            self._mark_line(self.tun_box, 0)
+
+    def _restore_tun_selection(self, rows):
+        line = 0
+        for i, r in enumerate(rows):
+            if r["key"] == self.tun_sel_key:
+                line = self.HEADER_LINES + 1 + i
+        self._mark_line(self.tun_box, line)
+
+    def _open_ping(self, title, targets, count):
+        if not self.is_connected:
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
+            return
+        if not targets:
+            show_info(self, "Пінг", "Немає адрес для пінгу.")
+            return
+        old = getattr(self, "_ping_dlg", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.close()
+            except Exception:
+                pass
+        self._ping_dlg = PingDialog(self, title, targets, lambda host: self.mt.ping_host(host, count))
+
+    def ping_selected_device(self):
+        if not self.dev_sel_ip:
+            show_info(self, "Пінг", "Спочатку клікніть на рядок пристрою в таблиці.")
+            return
+        label = next((t["label"] for t in device_targets(self._dev_rows, only_online=False)
+                      if t["host"] == self.dev_sel_ip), self.dev_sel_ip)
+        self._open_ping("Пінг пристрою", [{"host": self.dev_sel_ip, "label": label}], 4)
+
+    def ping_all_devices(self):
+        self._open_ping("Пінг усіх онлайн-пристроїв", device_targets(self._dev_rows), 2)
+
+    def ping_selected_tunnel(self):
+        row = next((r for r in self.tunnel_rows if r["key"] == self.tun_sel_key), None)
+        if row is None:
+            show_info(self, "Пінг", "Спочатку клікніть на рядок тунелю в таблиці.")
+            return
+        targets = tunnel_targets(row)
+        if not targets:
+            show_info(self, "Пінг", "У цього тунелю немає адреси, яку можна пінгувати.")
+            return
+        self._open_ping("Пінг тунелю", targets, 4)
+
+    def ping_all_tunnels(self):
+        self._open_ping("Пінг усіх онлайн-тунелів", tunnel_targets_all(self._tun_rows()), 2)
 
     def block_selected_device(self):
         ip = self.dev_block_ip.get().strip()
