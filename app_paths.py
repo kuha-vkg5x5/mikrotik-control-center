@@ -12,7 +12,7 @@ APP_DIR_NAME = "MikroTikControlCenter"
 ENV_OVERRIDE = "MTCC_DATA_DIR"
 
 # Файли, які раніше лежали поруч із програмою (у поточній папці)
-LEGACY_FILES = ("settings.json", "app_lock.json")
+LEGACY_FILES = ("settings.json",)
 LEGACY_PATTERNS = ("fw_history_*.json",)
 LEGACY_DIRS = ("backups",)
 

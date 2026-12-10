@@ -4,7 +4,6 @@ import customtkinter as ctk
 from tkinter import filedialog
 from dialogs import confirm, show_info, show_warning
 from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
-from auth_lock import check_login
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
@@ -996,6 +995,5 @@ if __name__ == "__main__":
     migrate_legacy(os.getcwd())
     if getattr(sys, "frozen", False):
         migrate_legacy(os.path.dirname(sys.executable))
-    if check_login():
-        app = FullMikroTikApp()
-        app.mainloop()
+    app = FullMikroTikApp()
+    app.mainloop()

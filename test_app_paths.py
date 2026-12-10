@@ -23,13 +23,12 @@ def test_migrate_copies_old_files(tmp_path):
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir(); new.mkdir()
     (old / "settings.json").write_text("S")
-    (old / "app_lock.json").write_text("L")
     (old / "fw_history_r1.json").write_text("H")
     (old / "other.txt").write_text("no")
     (old / "backups").mkdir()
     (old / "backups" / "a.rsc").write_text("B")
     moved = app_paths.migrate_legacy(str(old), str(new))
-    assert set(moved) == {"settings.json", "app_lock.json", "fw_history_r1.json", "backups"}
+    assert set(moved) == {"settings.json", "fw_history_r1.json", "backups"}
     assert (new / "settings.json").read_text() == "S"
     assert (new / "backups" / "a.rsc").read_text() == "B"
     assert not (new / "other.txt").exists()
