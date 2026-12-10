@@ -7,6 +7,7 @@ import paramiko
 from jinja2 import Template
 from librouteros import connect
 from router_info import parse_router_info
+from netmodel import build_device_list, enrich_devices
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -107,64 +108,35 @@ class MikroTikManager:
             "tx_mbps": tx_mbps
         }
 
-    # --- НОВЕ: Отримання списку підключених пристроїв (DHCP Leases + ARP) ---
     def get_connected_devices(self):
+        """Список пристроїв із DHCP-оренд і ARP (логіка в netmodel.build_device_list)."""
         with self.lock:
             leases = list(self.api.path('ip', 'dhcp-server', 'lease'))
             arp_entries = list(self.api.path('ip', 'arp'))
+        return build_device_list(leases, arp_entries)
 
-        # Словник ARP для визначення інтерфейсу та реальної активності (статус reachable/stale)
-        arp_map = {}
-        for a in arp_entries:
-            ip = a.get('address')
-            if ip:
-                arp_map[ip] = {
-                    "mac": a.get('mac-address', '-'),
-                    "interface": a.get('interface', '-'),
-                    "complete": a.get('complete', False),
-                    "disabled": a.get('disabled', False)
-                }
+    def _try_list(self, *parts):
+        """Читає таблицю роутера; якщо її немає у цій версії RouterOS, повертає []. Викликати під self.lock."""
+        try:
+            return list(self.api.path(*parts))
+        except Exception:
+            return []
 
-        devices = []
-        seen_ips = set()
-
-        # 1. Спочатку проходимо по DHCP Leases (тут є імена пристроїв host-name)
-        for l in leases:
-            ip = l.get('active-address') or l.get('address')
-            if not ip:
-                continue
-            seen_ips.add(ip)
-            arp_info = arp_map.get(ip, {})
-            status = l.get('status', 'waiting')
-            if status == 'bound' or arp_info.get('complete'):
-                online_state = "ONLINE"
-            else:
-                online_state = "OFFLINE"
-
-            devices.append({
-                "ip": ip,
-                "mac": l.get('active-mac-address') or l.get('mac-address', '-'),
-                "hostname": l.get('host-name') or l.get('comment') or "(без імені)",
-                "interface": arp_info.get("interface", l.get('server', '-')),
-                "state": online_state,
-                "expires": l.get('expires-after', 'static' if l.get('dynamic') is False else '-')
-            })
-
-        # 2. Додаємо пристрої зі статичними IP, яких немає в DHCP, але вони є в ARP
-        for ip, arp_info in arp_map.items():
-            if ip not in seen_ips and not arp_info.get('disabled'):
-                devices.append({
-                    "ip": ip,
-                    "mac": arp_info.get("mac", "-"),
-                    "hostname": "(Static IP / ARP)",
-                    "interface": arp_info.get("interface", "-"),
-                    "state": "ONLINE" if arp_info.get("complete") else "ARP",
-                    "expires": "static"
-                })
-
-        # Сортуємо за IP-адресою
-        devices.sort(key=lambda d: [int(x) for x in d["ip"].split(".") if x.isdigit()])
-        return devices
+    def get_network_snapshot(self):
+        """Знімок мережі для топології: назва роутера + пристрої з портами, Wi-Fi даними та розпізнаним типом."""
+        with self.lock:
+            leases = list(self.api.path('ip', 'dhcp-server', 'lease'))
+            arp_entries = list(self.api.path('ip', 'arp'))
+            identity = next(iter(self._try_list('system', 'identity')), {})
+            bridge_hosts = self._try_list('interface', 'bridge', 'host')
+            wifi_clients = []
+            # назва таблиці Wi-Fi залежить від версії RouterOS
+            for table in (('interface', 'wifi'), ('interface', 'wifiwave2'), ('interface', 'wireless')):
+                wifi_clients = self._try_list(*table, 'registration-table')
+                if wifi_clients:
+                    break
+        devices = enrich_devices(build_device_list(leases, arp_entries), bridge_hosts, wifi_clients)
+        return {"router_name": identity.get("name") or "Роутер", "devices": devices}
 
     def get_firewall_stats(self, table="filter"):
         with self.lock:

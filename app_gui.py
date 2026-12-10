@@ -8,6 +8,9 @@ from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
 from auth_lock import check_login
 from settings import load_settings, save_settings
 from resources import set_window_icon
+from ui_style import round_widgets
+from topology_view import TopologyView
+from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
 
 ctk.set_appearance_mode("dark")
@@ -21,13 +24,14 @@ class FullMikroTikApp(ctk.CTk):
         super().__init__()
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
-        self.geometry("960x730")
+        self.geometry("1160x730")
         self.settings = load_settings()
         ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
         self.is_connected = False
         self.monitoring_active = False
         self.fw_mon_active = False
+        self.topo_live_active = False
         self.accent_color = "#1F6AA5"
         self.max_points = 30
         self.cpu_hist = deque([0] * 30, maxlen=30)
@@ -38,6 +42,7 @@ class FullMikroTikApp(ctk.CTk):
         self._build_tabs()
         self.styled_buttons.append(self.info_btn)
         self._build_log_area()
+        round_widgets(self)
         self.theme_menu.set(self.settings["theme"])
         self.color_menu.set(self.settings["accent"])
         if self.settings["accent"] != "Blue":
@@ -74,6 +79,7 @@ class FullMikroTikApp(ctk.CTk):
         self.tabs.pack(fill="x", padx=15, pady=4)
         self.tab_mon = self.tabs.add("Моніторинг")
         self.tab_dev = self.tabs.add("Підключені пристрої")
+        self.tab_topo = self.tabs.add("Топологія")
         self.tab_fw_mon = self.tabs.add("Моніторинг Firewall")
         self.tab_deploy = self.tabs.add("Заливка конфігу")
         self.tab_net = self.tabs.add("Firewall / VPN / Queues")
@@ -109,6 +115,17 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_summary_lbl.pack(anchor="w", padx=8, pady=(2, 4))
         self.dev_table_box = ctk.CTkTextbox(self.tab_dev, height=290, font=("Consolas", 11))
         self.dev_table_box.pack(fill="both", expand=True, padx=5, pady=4)
+        self.dev_table_box.tag_config("online", foreground=ONLINE_COLOR)
+        self.dev_table_box.tag_config("offline", foreground=OFFLINE_COLOR)
+
+        topo_ctrl = ctk.CTkFrame(self.tab_topo, fg_color="transparent")
+        topo_ctrl.pack(fill="x", pady=5)
+        self.topo_refresh_btn = ctk.CTkButton(topo_ctrl, text="Оновити зараз", width=120, command=self.refresh_topology_once)
+        self.topo_refresh_btn.pack(side="left", padx=5)
+        self.topo_live_btn = ctk.CTkButton(topo_ctrl, text="Автооновлення (3с)", width=150, command=self.toggle_topology_live)
+        self.topo_live_btn.pack(side="left", padx=5)
+        self.topology_view = TopologyView(self.tab_topo)
+        self.topology_view.pack(fill="both", expand=True)
 
         fw_ctrl = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
         fw_ctrl.pack(fill="x", pady=5)
@@ -167,7 +184,7 @@ class FullMikroTikApp(ctk.CTk):
         self.bkp_stamp.pack(side="left", padx=10)
         self.bkp_btn = ctk.CTkButton(self.tab_bkp, text="Зробити повний Backup + Export зараз", height=40, command=self.run_backup)
         self.bkp_btn.pack(pady=10)
-        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn]
+        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn]
 
     def _build_log_area(self):
         self.log_box = ctk.CTkTextbox(self, height=110, corner_radius=10, font=("Consolas", 12))
@@ -208,6 +225,7 @@ class FullMikroTikApp(ctk.CTk):
     def change_theme(self, mode):
         ctk.set_appearance_mode(mode.lower())
         self._redraw_charts()
+        self.topology_view.redraw()
         self.settings["theme"] = mode
         save_settings(self.settings)
 
@@ -225,6 +243,8 @@ class FullMikroTikApp(ctk.CTk):
             self.mon_btn.configure(fg_color=fg, hover_color=hover)
         if not self.fw_mon_active:
             self.fw_live_btn.configure(fg_color=fg, hover_color=hover)
+        if not self.topo_live_active:
+            self.topo_live_btn.configure(fg_color=fg, hover_color=hover)
         self.tabs.configure(segmented_button_selected_color=fg, segmented_button_selected_hover_color=hover)
 
     def log(self, text):
@@ -242,6 +262,9 @@ class FullMikroTikApp(ctk.CTk):
         else:
             self.monitoring_active = False
             self.fw_mon_active = False
+            self.topo_live_active = False
+            self.topo_live_btn.configure(text="Автооновлення (3с)", fg_color=self.accent_color)
+            self.topology_view.reset()
             self.mt.close()
             self.is_connected = False
             self.conn_btn.configure(text="Підключитись", fg_color=self.accent_color)
@@ -264,6 +287,7 @@ class FullMikroTikApp(ctk.CTk):
             self.log(f"Підключено до {self.host_in.get()}. Знайдено інтерфейсів: {len(ifaces)}")
             self._fetch_router_info()
             self._fetch_devices()
+            self._fetch_topology()
         except Exception as e:
             self.log(f"Помилка підключення: {e}")
 
@@ -290,17 +314,53 @@ class FullMikroTikApp(ctk.CTk):
 
     def _fetch_devices(self):
         try:
-            devices = self.mt.get_connected_devices()
-            online_count = sum(1 for d in devices if d["state"] == "ONLINE")
+            all_devices = self.mt.get_connected_devices()
+            devices = all_devices
             if bool(self.dev_only_online.get()):
-                devices = [d for d in devices if d["state"] == "ONLINE"]
-            summary = f"Всього записів: {len(devices)}  |  Активних (ONLINE): {online_count}"
-            lines = [f"{'СТАТУС':<8} | {'IP-АДРЕСА':<16} | {'MAC-АДРЕСА':<19} | {'ІМЯ ПРИСТРОЮ (HOSTNAME)':<26} | {'ІНТЕРФЕЙС':<14} | ОСТАННІЙ ЧАС / ТИП\n", "-" * 112 + "\n"]
-            for d in devices:
-                lines.append(f"{d['state']:<8} | {d['ip']:<16} | {d['mac']:<19} | {d['hostname'][:25]:<26} | {d['interface']:<14} | {d['expires']}\n")
-            self.after(0, lambda: (self.dev_summary_lbl.configure(text=summary), self.dev_table_box.delete("1.0", "end"), self.dev_table_box.insert("end", "".join(lines))))
+                devices = [d for d in all_devices if d["state"] == "ONLINE"]
+            summary = build_summary(all_devices)
+            rows = build_rows(devices)
+            self.after(0, lambda: self._show_devices(summary, rows))
         except Exception as e:
             self.log(f"Помилка списку пристроїв: {e}")
+
+    def _show_devices(self, summary, rows):
+        self.dev_summary_lbl.configure(text=summary)
+        box = self.dev_table_box
+        box.delete("1.0", "end")
+        box.insert("end", build_header())
+        for tag, text in rows:
+            box.insert("end", DOT + " ", tag)
+            box.insert("end", text + "\n")
+
+    def refresh_topology_once(self):
+        self._run_bg(self._fetch_topology)
+
+    def toggle_topology_live(self):
+        if not self.is_connected:
+            messagebox.showwarning("Помилка", "Спочатку підключіться до роутера!")
+            return
+        self.topo_live_active = not self.topo_live_active
+        if self.topo_live_active:
+            self.topo_live_btn.configure(text="Зупинити авто", fg_color="#D9534F")
+            threading.Thread(target=self._topology_loop, daemon=True).start()
+        else:
+            self.topo_live_btn.configure(text="Автооновлення (3с)", fg_color=self.accent_color)
+
+    def _topology_loop(self):
+        while self.topo_live_active and self.is_connected:
+            self._fetch_topology()
+            time.sleep(3)
+
+    def _fetch_topology(self):
+        try:
+            snapshot = self.mt.get_network_snapshot()
+        except Exception as e:
+            self.log(f"Помилка топології: {e}")
+            self.topo_live_active = False
+            self.after(0, lambda: self.topo_live_btn.configure(text="Автооновлення (3с)", fg_color=self.accent_color))
+            return
+        self.after(0, lambda: self.topology_view.show_snapshot(snapshot))
 
     def block_selected_device(self):
         ip = self.dev_block_ip.get().strip()

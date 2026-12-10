@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('app.ico', '.')]
+datas = [('app.ico', '.'), ('oui.csv', '.')]
 binaries = []
 hiddenimports = []
 tmp_ret = collect_all('customtkinter')
