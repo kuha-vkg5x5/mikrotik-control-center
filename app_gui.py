@@ -25,6 +25,9 @@ from app_paths import migrate_legacy
 import internet_status as inet
 from internet_view import InternetDialog, InternetPanel
 from ping_dialog import PingDialog
+from credentials import CredentialStore
+from profiles_dialog import ProfilesDialog, profile_label
+from app_paths import data_path
 from ping_tool import device_target, device_targets, tunnel_targets, tunnel_targets_all
 
 ctk.set_appearance_mode("dark")
@@ -37,6 +40,8 @@ def _pair(key):
     return (LIGHT[key], DARK[key])
 
 NO_ROUTER_TEXT = "Роутер: не підключено"
+PROFILE_PLACEHOLDER = "Збережені пристрої"
+PROFILE_MANAGE = "⚙ Керувати збереженими…"
 
 
 FW_PERIODS = {"Від скидання": None, "1 год": 3600, "24 год": 86400, "7 днів": 604800}
@@ -51,6 +56,7 @@ class FullMikroTikApp(ctk.CTk):
         self.settings = load_settings()
         ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
+        self.creds = CredentialStore(data_path("devices.json"))
         self.is_connected = False
         self.monitoring_active = False
         self.fw_mon_active = False
@@ -81,6 +87,8 @@ class FullMikroTikApp(ctk.CTk):
         self._apply_modern_theme()
         round_widgets(self)
         self.change_accent(self.settings["accent"])
+        self._refresh_profiles()
+        self._autofill_last()
 
     def _build_top_bar(self):
         top = self.top_frame = ctk.CTkFrame(self, corner_radius=10)
@@ -95,6 +103,10 @@ class FullMikroTikApp(ctk.CTk):
         self.pass_in.pack(side="left", padx=5)
         self.conn_btn = ctk.CTkButton(top, text="Підключитись", width=115, command=self.toggle_conn)
         self.conn_btn.pack(side="left", padx=8)
+        self.remember_chk = ctk.CTkCheckBox(top, text="Запам'ятати", width=100, checkbox_width=20, checkbox_height=20)
+        self.remember_chk.pack(side="left", padx=(2, 6))
+        self.profile_menu = ctk.CTkOptionMenu(top, values=[PROFILE_PLACEHOLDER], width=200, command=self._profile_chosen)
+        self.profile_menu.pack(side="left", padx=4)
         self.look_btn = ctk.CTkButton(top, text="Вигляд", width=100, command=self.open_appearance)
         self.look_btn.pack(side="right", padx=8)
 
@@ -401,6 +413,57 @@ class FullMikroTikApp(ctk.CTk):
             return
         threading.Thread(target=func, args=args, daemon=True).start()
 
+    # ---------- збережені підключення ----------
+    def _refresh_profiles(self):
+        """Оновлює випадаючий список збережених пристроїв."""
+        self._profile_items = {profile_label(p): p for p in self.creds.list()}
+        values = [PROFILE_PLACEHOLDER, *self._profile_items, PROFILE_MANAGE]
+        self.profile_menu.configure(values=values)
+        if self.profile_menu.get() not in values:
+            self.profile_menu.set(PROFILE_PLACEHOLDER)
+
+    def _autofill_last(self):
+        """Якщо останній використаний пристрій збережено, одразу підставляємо його дані."""
+        items = self.creds.list()
+        if items:
+            self._fill_profile(items[0])
+
+    def _fill_profile(self, p):
+        for entry, value in ((self.host_in, p["host"]), (self.user_in, p["username"]),
+                             (self.pass_in, self.creds.get_password(p["host"], p["username"]))):
+            entry.delete(0, "end")
+            entry.insert(0, value)
+        self.remember_chk.select()
+        self.profile_menu.set(profile_label(p))
+
+    def _profile_chosen(self, label):
+        if label == PROFILE_MANAGE:
+            self.profile_menu.set(PROFILE_PLACEHOLDER)
+            dlg = getattr(self, "_profiles_dlg", None)
+            try:
+                if dlg is not None and dlg.winfo_exists():
+                    dlg.destroy()
+            except Exception:
+                pass
+            self._profiles_dlg = ProfilesDialog(self, self.creds, self._profiles_changed)
+        elif label in self._profile_items:
+            self._fill_profile(self._profile_items[label])
+
+    def _profiles_changed(self):
+        self._refresh_profiles()
+        if not self.creds.has(self.host_in.get().strip(), self.user_in.get().strip()):
+            self.profile_menu.set(PROFILE_PLACEHOLDER)
+
+    def _remember_after_connect(self, host, user, password, remember):
+        """Після успішного підключення: зберегти пристрій або (якщо галочку зняли) забути його."""
+        if remember:
+            self.creds.save(host, user, password)
+            if password and not self.creds.can_store_password:
+                self.log("Шифрування паролів недоступне: збережено лише адресу й логін.")
+        elif self.creds.has(host, user):
+            self.creds.delete(host, user)
+        self.after(0, self._refresh_profiles)
+
     def toggle_conn(self):
         if not self.is_connected:
             threading.Thread(target=self._connect_worker, daemon=True).start()
@@ -427,9 +490,12 @@ class FullMikroTikApp(ctk.CTk):
 
     def _connect_worker(self):
         try:
-            self.mt.connect_all(self.host_in.get(), self.user_in.get(), self.pass_in.get())
+            host, user, password = self.host_in.get(), self.user_in.get(), self.pass_in.get()
+            remember = bool(self.remember_chk.get())
+            self.mt.connect_all(host, user, password)
             ifaces = self.mt.get_interfaces()
             self.is_connected = True
+            self._remember_after_connect(host, user, password, remember)
             self.settings["host"] = self.host_in.get().strip()
             self.settings["username"] = self.user_in.get().strip()
             save_settings(self.settings)
