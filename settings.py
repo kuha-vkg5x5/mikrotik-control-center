@@ -6,6 +6,7 @@ import json
 import os
 
 from app_paths import data_path
+import layout_prefs as lp
 
 SETTINGS_FILE = data_path("settings.json")
 
@@ -16,6 +17,11 @@ DEFAULTS = {
     "accent": "Violet",
     "wan_names": "WAN, ether1, pppoe-out1",
     "custom_accent": "#8E44AD",
+    "log_height": lp.LOG_DEFAULT,      # висота нижньої панелі логів, px
+    "table_font": lp.FONT_DEFAULT,     # розмір шрифту таблиць і логів
+    "window": "",                      # останні розмір і позиція вікна ('1280x760+10+20')
+    "maximized": False,
+    "dialog_sizes": {},                # запам'ятані розміри діалогів
 }
 
 THEMES = ("Dark", "Light", "System")
@@ -41,6 +47,11 @@ def _clean(raw):
         result["wan_names"] = wan.strip()
     if raw.get("accent") in ACCENTS:
         result["accent"] = raw["accent"]
+    result["log_height"] = lp.clamp_int(raw.get("log_height"), lp.LOG_MIN, lp.LOG_MAX, lp.LOG_DEFAULT)
+    result["table_font"] = lp.clamp_int(raw.get("table_font"), lp.FONT_MIN, lp.FONT_MAX, lp.FONT_DEFAULT)
+    result["window"] = lp.valid_window(raw.get("window"))
+    result["maximized"] = raw.get("maximized") is True
+    result["dialog_sizes"] = lp.clean_dialog_sizes(raw.get("dialog_sizes"))
     return result
 
 

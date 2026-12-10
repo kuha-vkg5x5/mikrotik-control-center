@@ -51,7 +51,8 @@ def test_save_then_load_roundtrip(tmp_path):
     p = str(tmp_path / "s.json")
     data = {"host": "10.1.1.1", "username": "root", "theme": "Light", "accent": "Green", "wan_names": "ether2", "custom_accent": "#112233"}
     assert save_settings(data, p) is True
-    assert load_settings(p) == data
+    result = load_settings(p)
+    assert {k: result[k] for k in data} == data
 
 
 def test_password_is_never_saved(tmp_path):
@@ -104,3 +105,27 @@ def test_new_accents_accepted(tmp_path):
     for name in ("Teal", "Pink", "Custom"):
         p.write_text('{"accent": "%s"}' % name, encoding="utf-8")
         assert load_settings(str(p))["accent"] == name
+
+
+# --- Розміри вікон ---
+
+def test_layout_defaults_and_roundtrip(tmp_path):
+    p = str(tmp_path / "s.json")
+    r = load_settings(p)
+    assert (r["log_height"], r["table_font"], r["window"], r["maximized"], r["dialog_sizes"]) == (80, 11, "", False, {})
+    data = dict(r, log_height=200, table_font=14, window="1400x800+20+30", maximized=True,
+                dialog_sizes={"internet": [900, 650]})
+    assert save_settings(data, p) is True
+    assert load_settings(p) == data
+
+
+def test_layout_values_are_clamped_and_cleaned(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"log_height": 99999, "table_font": 2, "window": "junk", "maximized": "yes",
+                             "dialog_sizes": {"a": [10, 10], "b": [800, 600]}}), encoding="utf-8")
+    r = load_settings(str(p))
+    assert r["log_height"] == 600 and r["table_font"] == 10 and r["window"] == ""
+    assert r["maximized"] is False and r["dialog_sizes"] == {"b": [800, 600]}
+    p.write_text(json.dumps({"log_height": "abc", "table_font": None, "dialog_sizes": [1]}), encoding="utf-8")
+    r = load_settings(str(p))
+    assert r["log_height"] == 80 and r["table_font"] == 11 and r["dialog_sizes"] == {}

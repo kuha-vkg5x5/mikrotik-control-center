@@ -6,6 +6,7 @@ from dialogs import confirm
 from fonts import ui_font
 from ui_apply import restyle
 from ui_theme import BAD, DARK, GOOD, LIGHT, accent_pair, get_accent
+from win_memory import start_size, track
 
 
 def _pair(key):
@@ -19,7 +20,7 @@ def profile_label(p):
 class ProfilesDialog(ctk.CTkToplevel):
     """store — CredentialStore; on_change() викликається після будь-якого видалення."""
 
-    def __init__(self, parent, store, on_change):
+    def __init__(self, parent, store, on_change, memory=None):
         super().__init__(parent)
         self.title("Збережені пристрої")
         self.geometry("560x520")
@@ -27,6 +28,7 @@ class ProfilesDialog(ctk.CTkToplevel):
         self.configure(fg_color=_pair("bg"))
         self.transient(parent)
         self._store, self._on_change, self._parent = store, on_change, parent
+        self._mem = memory
 
         card = ctk.CTkFrame(self, corner_radius=24, fg_color=_pair("surface"))
         card.pack(fill="both", expand=True, padx=12, pady=12)
@@ -97,10 +99,12 @@ class ProfilesDialog(ctk.CTkToplevel):
 
     def _place(self, parent):
         try:
-            x = parent.winfo_rootx() + (parent.winfo_width() - 560) // 2
+            w, h = start_size(self, self._mem, "profiles", (560, 520))
+            x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
             y = parent.winfo_rooty() + 60
-            self.geometry(f"560x520+{max(x, 0)}+{max(y, 0)}")
+            self.geometry(f"{w}x{h}+{max(x, 0)}+{max(y, 0)}")
             self.lift()
             self.focus_force()
+            track(self, self._mem, "profiles")
         except Exception:
             pass

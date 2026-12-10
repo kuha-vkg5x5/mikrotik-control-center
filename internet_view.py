@@ -10,6 +10,7 @@ from banner import GradientBanner
 from fonts import mono_font, ui_font
 from ui_apply import restyle
 from ui_theme import BAD, DARK, GOOD, LIGHT, accent_pair, get_accent
+from win_memory import start_size, track
 
 DOT = "●"
 UNKNOWN = "#8E8EA0"
@@ -67,7 +68,7 @@ class InternetDialog(ctk.CTkToplevel):
     (викликається у фоновому потоці).
     """
 
-    def __init__(self, parent, get_state, load_logs, get_details=lambda: []):
+    def __init__(self, parent, get_state, load_logs, get_details=lambda: [], memory=None):
         super().__init__(parent)
         self.title("Інтернет і логи")
         self.geometry("860x600")
@@ -75,6 +76,7 @@ class InternetDialog(ctk.CTkToplevel):
         self.configure(fg_color=_pair("bg"))
         self.transient(parent)
         self._get_state, self._load_logs, self._get_details = get_state, load_logs, get_details
+        self._mem = memory
         self._logs, self._loading = [], False
 
         card = ctk.CTkFrame(self, corner_radius=24, fg_color=_pair("surface"))
@@ -230,10 +232,12 @@ class InternetDialog(ctk.CTkToplevel):
 
     def _place(self, parent):
         try:
-            x = parent.winfo_rootx() + (parent.winfo_width() - 860) // 2
+            w, h = start_size(self, self._mem, "internet", (860, 600))
+            x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
             y = parent.winfo_rooty() + 40
-            self.geometry(f"860x600+{max(x, 0)}+{max(y, 0)}")
+            self.geometry(f"{w}x{h}+{max(x, 0)}+{max(y, 0)}")
             self.lift()
             self.focus_force()
+            track(self, self._mem, "internet")
         except Exception:
             pass

@@ -20,7 +20,7 @@ from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag,
 from topology_view import TopologyView
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
-from fonts import apply_default_font, ui_font
+from fonts import apply_default_font, mono_font, ui_font
 from app_paths import migrate_legacy
 import internet_status as inet
 from internet_view import InternetDialog, InternetPanel
@@ -28,6 +28,9 @@ from ping_dialog import PingDialog
 from credentials import CredentialStore
 from profiles_dialog import ProfilesDialog, profile_label
 from app_paths import data_path
+import tkinter as tk
+import layout_prefs as lp
+from layout_dialog import LayoutDialog
 from ping_tool import device_target, device_targets, tunnel_targets, tunnel_targets_all
 
 ctk.set_appearance_mode("dark")
@@ -52,8 +55,10 @@ class FullMikroTikApp(ctk.CTk):
         super().__init__()
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
-        self.geometry("1280x760")
         self.settings = load_settings()
+        self._restore_window()
+        self.size_memory = lp.SizeMemory(self.settings["dialog_sizes"], self._save_settings)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         ctk.set_appearance_mode(self.settings["theme"].lower())
         self.mt = MikroTikManager()
         self.creds = CredentialStore(data_path("devices.json"))
@@ -80,13 +85,14 @@ class FullMikroTikApp(ctk.CTk):
         self.samples = deque(maxlen=180)
         self._build_top_bar()
         self._build_info_bar()
+        self._build_log_area()      # першою, щоб панель логів завжди мала своє місце внизу, а вкладки займали решту
         self._build_tabs()
-        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.dev_ping_btn,
+        self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.win_btn, self.dev_ping_btn,
                                 self.dev_ping_all_btn, self.tun_ping_btn, self.tun_ping_all_btn]
-        self._build_log_area()
         self._apply_modern_theme()
         round_widgets(self)
         self.change_accent(self.settings["accent"])
+        self._apply_fonts()
         self._refresh_profiles()
         self._autofill_last()
 
@@ -109,6 +115,8 @@ class FullMikroTikApp(ctk.CTk):
         self.profile_menu.pack(side="left", padx=4)
         self.look_btn = ctk.CTkButton(top, text="Вигляд", width=100, command=self.open_appearance)
         self.look_btn.pack(side="right", padx=8)
+        self.win_btn = ctk.CTkButton(top, text="Вікна", width=80, command=self.open_layout)
+        self.win_btn.pack(side="right", padx=4)
 
     def _build_info_bar(self):
         bar = ctk.CTkFrame(self, fg_color="transparent")
@@ -325,9 +333,138 @@ class FullMikroTikApp(ctk.CTk):
         self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.tun_refresh_btn, self.fw_export_btn]
 
     def _build_log_area(self):
-        self.log_box = ctk.CTkTextbox(self, height=80, corner_radius=10, font=ui_font(12))
-        self.log_box.pack(fill="x", padx=15, pady=(4, 12))
+        # тонка межа над логами: потягніть вгору/вниз, щоб змінити висоту панелі (подвійний клік — розгорнути/звернути)
+        self.log_box = ctk.CTkTextbox(self, height=self.settings["log_height"], corner_radius=10, font=ui_font(12))
+        self.log_box.pack(side="bottom", fill="x", padx=15, pady=(2, 12))
+        self.log_grip = tk.Frame(self, height=8, cursor="sb_v_double_arrow", bd=0)
+        self.log_grip.pack(side="bottom", fill="x", padx=15, pady=(2, 0))
+        for seq, func in (("<ButtonPress-1>", self._grip_press), ("<B1-Motion>", self._grip_drag),
+                          ("<ButtonRelease-1>", self._grip_release), ("<Double-Button-1>", self._grip_toggle),
+                          ("<Enter>", lambda e: self._style_grip(True)), ("<Leave>", lambda e: self._style_grip(False))):
+            self.log_grip.bind(seq, func)
+        self._style_grip(False)
         self.log("Готово до роботи.")
+
+    # ---------- розміри вікон ----------
+    def _save_settings(self):
+        save_settings(self.settings)
+
+    def _restore_window(self):
+        """Відновлює розмір і положення головного вікна з минулого запуску (вписує в екран)."""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        parsed = lp.parse_geometry(self.settings.get("window")) or (*lp.PRESETS["standard"], None, None)
+        self.geometry(lp.fit_geometry(*parsed, sw, sh))
+        if self.settings.get("maximized"):
+            self.after(80, lambda: self._maximize(True))
+
+    def _maximize(self, on):
+        try:
+            self.state("zoomed" if on else "normal")
+        except Exception:
+            try:
+                self.attributes("-zoomed", bool(on))
+            except Exception:
+                pass
+
+    def _is_maximized(self):
+        try:
+            return self.state() == "zoomed" or bool(self.attributes("-zoomed"))
+        except Exception:
+            return False
+
+    def _on_close(self):
+        try:
+            self.settings["maximized"] = self._is_maximized()
+            if not self.settings["maximized"]:
+                self.update_idletasks()
+                geo = lp.valid_window(self.geometry())
+                if geo:
+                    self.settings["window"] = geo
+            self._save_settings()
+        except Exception:
+            pass
+        self.destroy()
+
+    def window_preset(self, name):
+        if name == "max":
+            self._maximize(not self._is_maximized())
+        else:
+            self._maximize(False)
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            w, h = lp.PRESETS[name]
+            self.geometry(lp.fit_geometry(w, h, self.winfo_x(), self.winfo_y(), sw, sh))
+
+    def set_log_height(self, h, save=True):
+        h = lp.clamp_int(h, lp.LOG_MIN, lp.max_log_height(max(self.winfo_height(), 700)), lp.LOG_DEFAULT)
+        self.settings["log_height"] = h
+        self.log_box.configure(height=h)
+        if save:
+            self._schedule_save()
+        dlg = getattr(self, "_layout_dlg", None)
+        try:
+            if dlg is not None and dlg.winfo_exists():
+                dlg.sync_log_height(h)
+        except Exception:
+            pass
+
+    def _schedule_save(self):
+        """Зберігає налаштування не частіше, ніж раз на 400 мс (слайдер і перетягування викликають багато разів)."""
+        job = getattr(self, "_save_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._save_job = self.after(400, self._save_settings)
+
+    def set_table_font(self, size):
+        self.settings["table_font"] = lp.clamp_int(size, lp.FONT_MIN, lp.FONT_MAX, lp.FONT_DEFAULT)
+        self._apply_fonts()
+        self._schedule_save()
+
+    def _apply_fonts(self):
+        size = self.settings["table_font"]
+        for box in (self.dev_table_box, self.tun_box, self.fw_history_box, self.fw_table_box):
+            box.configure(font=mono_font(size))
+        for box in (self.fw_report_box, self.log_box):
+            box.configure(font=ui_font(size + 1))
+
+    def reset_layout(self):
+        self.settings["log_height"], self.settings["table_font"] = lp.LOG_DEFAULT, lp.FONT_DEFAULT
+        self.settings["window"], self.settings["maximized"] = "", False
+        self.size_memory.reset()
+        self.log_box.configure(height=lp.LOG_DEFAULT)
+        self._apply_fonts()
+        self.window_preset("standard")
+        self._save_settings()
+
+    def open_layout(self):
+        dlg = getattr(self, "_layout_dlg", None)
+        try:
+            if dlg is not None and dlg.winfo_exists():
+                dlg.destroy()
+        except Exception:
+            pass
+        self._layout_dlg = LayoutDialog(self, self)
+
+    def _grip_press(self, e):
+        self._grip_y0, self._grip_h0 = e.y_root, self.settings["log_height"]
+
+    def _grip_drag(self, e):
+        self.set_log_height(self._grip_h0 + (self._grip_y0 - e.y_root), save=False)
+
+    def _grip_release(self, e):
+        self._schedule_save()
+
+    def _grip_toggle(self, e):
+        big = lp.max_log_height(self.winfo_height()) // 2
+        self.set_log_height(lp.LOG_DEFAULT if self.settings["log_height"] > lp.LOG_DEFAULT + 20 else big)
+
+    def _style_grip(self, hover):
+        color = self.accent_color if hover else (DARK["border"] if ctk.get_appearance_mode() == "Dark" else LIGHT["border"])
+        bg = DARK["bg"] if ctk.get_appearance_mode() == "Dark" else LIGHT["bg"]
+        self.log_grip.configure(bg=color if hover else bg)
+        self.log_grip.update_idletasks()
 
     def _redraw_charts(self):
         snap = list(self.samples)
@@ -356,6 +493,7 @@ class FullMikroTikApp(ctk.CTk):
         self._render_fw_analytics()
         self._restore_dev_selection()
         self._restore_tun_selection(self._tun_rows())
+        self._style_grip(False)
         self.topology_view.redraw()
 
     def open_appearance(self):
@@ -445,7 +583,7 @@ class FullMikroTikApp(ctk.CTk):
                     dlg.destroy()
             except Exception:
                 pass
-            self._profiles_dlg = ProfilesDialog(self, self.creds, self._profiles_changed)
+            self._profiles_dlg = ProfilesDialog(self, self.creds, self._profiles_changed, self.size_memory)
         elif label in self._profile_items:
             self._fill_profile(self._profile_items[label])
 
@@ -577,7 +715,7 @@ class FullMikroTikApp(ctk.CTk):
             except Exception:
                 pass
         self._inet_dlg = InternetDialog(self, lambda: self.inet_state, self._load_router_logs,
-                                        lambda: self.inet_details)
+                                        lambda: self.inet_details, self.size_memory)
 
     def _load_router_logs(self):
         if not self.is_connected:
@@ -795,7 +933,7 @@ class FullMikroTikApp(ctk.CTk):
                     old.close()
             except Exception:
                 pass
-        self._ping_dlg = PingDialog(self, title, targets, lambda host: self.mt.ping_host(host, count))
+        self._ping_dlg = PingDialog(self, title, targets, lambda host: self.mt.ping_host(host, count), self.size_memory)
 
     def ping_selected_device(self):
         if not self.dev_sel_ip:
