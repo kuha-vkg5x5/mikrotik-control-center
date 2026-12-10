@@ -4,7 +4,7 @@ import customtkinter as ctk
 from tkinter import messagebox, filedialog
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from core_mikrotik import MikroTikManager, validate_ip
+from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
 from auth_lock import check_login
 from settings import load_settings, save_settings
 
@@ -142,6 +142,13 @@ class FullMikroTikApp(ctk.CTk):
         self.q_btn.pack(side="left", padx=5)
 
         ctk.CTkLabel(self.tab_bkp, text="Створює .backup та .rsc на роутері, завантажує в папку /backups і видаляє з роутера.").pack(pady=15)
+        name_row = ctk.CTkFrame(self.tab_bkp, fg_color="transparent")
+        name_row.pack(pady=6)
+        self.bkp_name = ctk.CTkEntry(name_row, placeholder_text="Назва (для .backup і .rsc)", width=260)
+        self.bkp_name.pack(side="left", padx=5)
+        self.bkp_stamp = ctk.CTkCheckBox(name_row, text="Додати дату й час")
+        self.bkp_stamp.select()
+        self.bkp_stamp.pack(side="left", padx=10)
         self.bkp_btn = ctk.CTkButton(self.tab_bkp, text="Зробити повний Backup + Export зараз", height=40, command=self.run_backup)
         self.bkp_btn.pack(pady=10)
         self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn]
@@ -363,12 +370,19 @@ class FullMikroTikApp(ctk.CTk):
         self._run_bg(lambda: (self.mt.set_simple_queue(f"Limit{ip}", ip, lim), self.log(f"Чергу {lim} для {ip} створено.")))
 
     def run_backup(self):
-        self._run_bg(self._worker_backup)
+        name = self.bkp_name.get().strip()
+        add_stamp = bool(self.bkp_stamp.get())
+        try:
+            build_backup_name("check", name, add_stamp)
+        except ValueError as e:
+            messagebox.showwarning("Увага", str(e))
+            return
+        self._run_bg(self._worker_backup, name, add_stamp)
 
-    def _worker_backup(self):
+    def _worker_backup(self, custom_name, add_stamp):
         try:
             self.log("Створення бекапів...")
-            folder, name = self.mt.create_and_download_backup()
+            folder, name = self.mt.create_and_download_backup(name=custom_name, add_timestamp=add_stamp)
             self.log(f"Збережено {name} в: {folder}")
         except Exception as e:
             self.log(f"Помилка бекапу: {e}")
