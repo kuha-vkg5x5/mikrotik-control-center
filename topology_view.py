@@ -6,7 +6,10 @@ import customtkinter as ctk
 
 from netmodel import (build_topology, device_label, diff_devices, event_tag,
                       format_device_details)
+from topology_icons import draw_node_icon, icon_kind_for_device, icon_kind_for_port
 from topology_layout import layout_topology
+from topology_pos import (MARGIN, apply_manual, clamp_point, load_positions, pos_path, save_positions,
+                          to_fraction)
 from stat_cards import StatRow
 from ui_theme import DARK as _D, LIGHT as _L, get_accent, mix
 from fonts import ui_font
@@ -15,12 +18,13 @@ ONLINE = "#2ECC71"
 OFFLINE = "#E74C3C"
 WARN = "#FF9F1C"
 ROUTER = "#6C5CE7"
-PORT_COLORS = {"wifi": "#E8590C", "ethernet": "#6C757D", "other": "#6C757D"}
+LINK = "#2F8FE6"
 
 PALETTES = {name: {"bg": p["surface2"], "edge": mix(p["border"], p["muted"], 0.35), "text": p["text"],
                    "node": p["surface"], "muted": p["muted"]}
             for name, p in (("dark", _D), ("light", _L))}
 MAX_EVENT_LINES = 200
+DETAILS_HINT = "Клікніть по пристрою, щоб побачити деталі.\nЗначки можна перетягувати мишею."
 HINT = "Немає даних. Підключіться до роутера й натисніть «Оновити зараз»."
 
 
@@ -32,7 +36,10 @@ class TopologyView(ctk.CTkFrame):
         self.layout = None
         self.devices = {}            # key -> пристрій
         self.selected = None         # key вибраного пристрою
-        self._hits = []              # (id, x, y, радіус) для кліків
+        self._hits = []              # (id, x, y, радіус) для кліків і перетягування
+        self.manual = {}             # id вузла -> (частка_x, частка_y): ручні позиції
+        self._pos_router = None      # для якого роутера завантажені позиції
+        self._drag = None
 
         self.cards = StatRow(self, [
             ("total", "Пристроїв", "#6C5CE7", "", True),
@@ -55,10 +62,13 @@ class TopologyView(ctk.CTkFrame):
         for tag, color in (("good", ONLINE), ("bad", OFFLINE), ("warn", WARN)):
             self.events.tag_config(tag, foreground=color)
         self._set_text(self.events, "Журнал подій: тут з'являтимуться підключення й відключення пристроїв.\n")
-        self._set_text(self.details, "Клікніть по пристрою на схемі,\nщоб побачити деталі.")
+        self._set_text(self.details, DETAILS_HINT)
 
         self.canvas.bind("<Configure>", lambda e: self.redraw())
-        self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<Button-1>", self._on_press)
+        self.canvas.bind("<B1-Motion>", self._on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Motion>", self._on_hover)
 
     # ------------------------------------------------------------ дані
 
@@ -69,6 +79,7 @@ class TopologyView(ctk.CTkFrame):
         self._prev = devices
         self.devices = {d["key"]: d for d in devices}
         self.topology = build_topology(snapshot["router_name"], devices)
+        self._sync_positions(self.topology["router"])
         if self.selected not in self.devices:
             self.selected = None
         online = sum(1 for d in devices if d.get("state") == "ONLINE")
@@ -86,7 +97,10 @@ class TopologyView(ctk.CTkFrame):
         self.devices = {}
         self.selected = None
         self.cards.reset()
-        self._set_text(self.details, "Клікніть по пристрою на схемі,\nщоб побачити деталі.")
+        self.manual = {}
+        self._pos_router = None
+        self._drag = None
+        self._set_text(self.details, DETAILS_HINT)
         self.redraw()
 
     # ------------------------------------------------------------ малювання
@@ -108,9 +122,11 @@ class TopologyView(ctk.CTkFrame):
             return
 
         self.layout = layout_topology(self.topology, w, h)
-        nodes, r = self.layout["nodes"], self.layout["node_r"]
+        nodes = apply_manual(self.layout["nodes"], self.manual, w, h)
+        r = self.layout["node_r"]
         port_by_id = {f"port:{p['name']}": p for p in self.topology["ports"]}
         dev_by_id = {f"dev:{k}": d for k, d in self.devices.items()}
+        bg = pal["bg"]
 
         for a, b in self.layout["edges"]:
             (x1, y1), (x2, y2) = nodes[a], nodes[b]
@@ -118,54 +134,124 @@ class TopologyView(ctk.CTkFrame):
             if dev is not None and dev.get("state") != "ONLINE":
                 c.create_line(x1, y1, x2, y2, fill=OFFLINE, dash=(3, 4), width=1)
             else:
-                c.create_line(x1, y1, x2, y2, fill=pal["edge"], width=2)
+                c.create_line(x1, y1, x2, y2, fill=LINK, width=2)
 
-        font_size = max(7, min(10, r // 2 + 1))
-        # роутер
+        labels = []                                           # підписи малюємо останніми, щоб їх не закривали значки
+
+        def plate(x, y, half):
+            c.create_oval(x - half - 2, y - half - 2, x + half + 2, y + half + 2, fill=bg, outline=bg)
+
+        # роутер: глобус перед цегляною стіною
         rx, ry = nodes["router"]
-        rr = int(r * 1.35)
-        c.create_oval(rx - rr, ry - rr, rx + rr, ry + rr, fill=get_accent(), outline="#FFFFFF", width=2)
-        c.create_text(rx, ry, text="GW", fill="#FFFFFF", font=ui_font(max(9, rr // 2), "bold"))
-        c.create_text(rx, ry + rr + 10, text=self.topology["router"][:22], fill=pal["text"], font=ui_font(9, "bold"))
+        rh = max(22, int(r * 1.5))
+        plate(rx, ry, rh)
+        draw_node_icon(c, "router", rx, ry, rh, bg)
+        labels.append((rx, ry + rh + 10, self.topology["router"][:22], pal["text"], ui_font(9, "bold")))
+        self._hits.append(("router", rx, ry, int(rh * 0.95) + 4))
 
         # порти
-        pr = max(6, int(r * 0.55))
+        ph = max(11, int(r * 0.8))
         for pid, port in port_by_id.items():
             x, y = nodes[pid]
-            c.create_oval(x - pr, y - pr, x + pr, y + pr, fill=PORT_COLORS.get(port["kind"], "#6C757D"), outline=pal["bg"], width=2)
-            c.create_text(x, y + pr + 9, text=f"{port['name']} ({port['online']}/{len(port['devices'])})",
-                          fill=pal["muted"], font=ui_font(8))
+            plate(x, y, ph)
+            draw_node_icon(c, icon_kind_for_port(port["kind"]), x, y, ph, bg)
+            labels.append((x, y + ph + 9, f"{port['name']} ({port['online']}/{len(port['devices'])})", pal["muted"], ui_font(8)))
+            self._hits.append((pid, x, y, ph + 4))
 
         # пристрої
+        dh = max(13, int(r * 1.15))
         for did, dev in dev_by_id.items():
             x, y = nodes[did]
             online = dev.get("state") == "ONLINE"
-            color = ONLINE if online else OFFLINE
-            selected = dev["key"] == self.selected
-            if selected:
-                c.create_oval(x - r - 5, y - r - 5, x + r + 5, y + r + 5, outline=pal["text"], width=2)
-            c.create_oval(x - r, y - r, x + r, y + r, fill=pal["node"], outline=color, width=3)
-            c.create_text(x, y, text=dev.get("short", "?"), fill=pal["text"], font=ui_font(font_size, "bold"))
-            c.create_text(x, y + r + 9, text=device_label(dev), fill=pal["text"] if online else pal["muted"], font=ui_font(8))
-            self._hits.append((did, x, y, r + 4))
+            if dev["key"] == self.selected:
+                c.create_rectangle(x - dh - 5, y - dh - 5, x + dh + 5, y + dh + 5, outline=pal["text"], width=2)
+            plate(x, y, dh)
+            draw_node_icon(c, icon_kind_for_device(dev), x, y, dh, bg, dim=not online)
+            dot = max(4, dh // 4)                                   # індикатор стану в куті значка
+            cx, cy = x + dh - 1, y - dh + 1
+            c.create_oval(cx - dot, cy - dot, cx + dot, cy + dot, fill=ONLINE if online else OFFLINE, outline=bg, width=2)
+            labels.append((x, y + dh + 9, device_label(dev), pal["text"] if online else pal["muted"], ui_font(8)))
+            self._hits.append((did, x, y, dh + 4))
+
+        for lx, ly, text, color, font in labels:
+            c.create_text(min(max(lx, 38), w - 38), ly, text=text, fill=color, font=font)
 
         # легенда
         for i, (color, text) in enumerate(((ONLINE, "онлайн"), (OFFLINE, "офлайн"))):
             x = 12 + i * 78
             c.create_oval(x, h - 18, x + 10, h - 8, fill=color, outline=color)
             c.create_text(x + 15, h - 13, text=text, fill=pal["muted"], font=ui_font(8), anchor="w")
+        c.create_text(w - 10, h - 13, text="значки можна перетягувати мишею", fill=pal["muted"],
+                      font=ui_font(8), anchor="e")
+
+    # ------------------------------------------------------------ позиції
+
+    def _sync_positions(self, router):
+        """Підвантажує збережені позиції, коли змінився роутер."""
+        if router != self._pos_router:
+            self._pos_router = router
+            try:
+                self.manual = load_positions(pos_path(router))
+            except OSError:
+                self.manual = {}
+
+    def _save_positions(self):
+        if self._pos_router is None:
+            return
+        try:
+            save_positions(pos_path(self._pos_router), self.manual)
+        except OSError:
+            pass
+
+    def reset_positions(self):
+        """Повертає автоматичну розкладку й забуває ручні позиції."""
+        self.manual = {}
+        self._save_positions()
+        self.redraw()
 
     # ------------------------------------------------------------ події мишею
 
-    def _on_click(self, event):
-        hit = None
-        for did, x, y, radius in self._hits:
-            if (event.x - x) ** 2 + (event.y - y) ** 2 <= radius ** 2:
-                hit = did[4:]
-                break
-        self.selected = hit
+    def _hit(self, ex, ey):
+        for nid, x, y, radius in reversed(self._hits):      # останні намальовані — зверху
+            if (ex - x) ** 2 + (ey - y) ** 2 <= radius ** 2:
+                return nid, x, y
+        return None
+
+    def _on_press(self, event):
+        hit = self._hit(event.x, event.y)
+        if hit is None:
+            self._drag = None
+            self.selected = None
+        else:
+            nid, x, y = hit
+            self._drag = {"id": nid, "dx": x - event.x, "dy": y - event.y,
+                          "sx": event.x, "sy": event.y, "moved": False}
+            self.selected = nid[4:] if nid.startswith("dev:") else None
         self.redraw()
         self._show_details()
+
+    def _on_drag(self, event):
+        d = self._drag
+        if not d:
+            return
+        if not d["moved"] and abs(event.x - d["sx"]) + abs(event.y - d["sy"]) < 5:
+            return                                           # дрібний ривок вважаємо кліком
+        d["moved"] = True
+        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        x, y = clamp_point(event.x + d["dx"], event.y + d["dy"], w, h, MARGIN)
+        self.manual[d["id"]] = to_fraction(x, y, w, h)
+        self.canvas.configure(cursor="fleur")
+        self.redraw()
+
+    def _on_release(self, event):
+        d, self._drag = self._drag, None
+        self.canvas.configure(cursor="hand2" if self._hit(event.x, event.y) else "")
+        if d and d["moved"]:
+            self._save_positions()
+
+    def _on_hover(self, event):
+        if self._drag is None:
+            self.canvas.configure(cursor="hand2" if self._hit(event.x, event.y) else "")
 
     # ------------------------------------------------------------ тексти
 
@@ -173,7 +259,7 @@ class TopologyView(ctk.CTkFrame):
         if self.selected and self.selected in self.devices:
             self._set_text(self.details, format_device_details(self.devices[self.selected]))
         else:
-            self._set_text(self.details, "Клікніть по пристрою на схемі,\nщоб побачити деталі.")
+            self._set_text(self.details, DETAILS_HINT)
 
     @staticmethod
     def _set_text(box, text):

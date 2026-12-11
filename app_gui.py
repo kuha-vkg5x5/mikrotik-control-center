@@ -208,6 +208,8 @@ class FullMikroTikApp(ctk.CTk):
         self.topo_refresh_btn.pack(side="left", padx=5)
         self.topo_live_btn = ctk.CTkButton(topo_ctrl, text="Автооновлення (3с)", width=150, command=self.toggle_topology_live)
         self.topo_live_btn.pack(side="left", padx=5)
+        self.topo_reset_btn = ctk.CTkButton(topo_ctrl, text="Розташувати заново", width=150, command=lambda: self.topology_view.reset_positions())
+        self.topo_reset_btn.pack(side="left", padx=5)
         self.topology_view = TopologyView(self.tab_topo)
         self.topology_view.pack(fill="both", expand=True)
 
@@ -343,7 +345,7 @@ class FullMikroTikApp(ctk.CTk):
         self.bkp_stamp.pack(side="left", padx=10)
         self.bkp_btn = ctk.CTkButton(self.tab_bkp, text="Зробити повний Backup + Export зараз", height=40, command=self.run_backup)
         self.bkp_btn.pack(pady=10)
-        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.tun_refresh_btn, self.fw_export_btn]
+        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.topo_reset_btn, self.tun_refresh_btn, self.fw_export_btn]
 
     # ---------- споживання трафіку ----------
     def _build_usage_page(self):
