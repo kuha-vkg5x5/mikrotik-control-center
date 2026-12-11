@@ -3,8 +3,6 @@ import time
 import threading
 import ipaddress
 import re
-import paramiko
-from jinja2 import Template
 from librouteros import connect
 from router_info import parse_router_info
 from netmodel import build_device_list, enrich_devices
@@ -292,6 +290,7 @@ class MikroTikManager:
 
     def deploy_template(self, template_path, context_vars):
         with open(template_path, "r", encoding="utf-8") as f:
+            from jinja2 import Template                       # ліниво: швидший старт програми
             rendered = Template(f.read()).render(**context_vars)
         temp_rsc = data_path("temp_deploy.rsc")
         with open(temp_rsc, "w", encoding="utf-8") as f:
@@ -345,6 +344,7 @@ class MikroTikManager:
             ssh.close()
 
     def _get_ssh_client(self):
+        import paramiko                                       # ліниво: швидший старт програми
         ssh = paramiko.SSHClient()
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         ssh.connect(hostname=self.host, port=self.ssh_port, username=self.username, password=self.password, timeout=5)

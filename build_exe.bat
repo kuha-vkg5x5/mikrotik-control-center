@@ -12,7 +12,7 @@ echo [3/3] Building micro.exe (1-3 minutes)...
 py -m PyInstaller --noconfirm micro.spec
 if errorlevel 1 goto error
 echo.
-echo DONE. The program is here: dist\micro.exe
+echo DONE. The program is here: dist\micro\micro.exe  (the whole folder dist\micro is the program)
 pause
 exit /b 0
 :error

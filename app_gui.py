@@ -80,6 +80,7 @@ class FullMikroTikApp(ctk.CTk):
         self.usage = {"ifaces": {}}        # споживання трафіку: історія й лічильники по інтерфейсах
         self.usage_file = self.usage_router = None
         self._usage_saved, self._usage_gen, self._mon_view = 0.0, 0, "live"
+        self._tab_gen = 0            # збільшується при кожному переході між вкладками (будить цикли опитування)
         self.inet_details = []
         self._dev_rows, self.dev_sel_ip, self.tun_sel_key = [], None, None
         self.inet_file = None
@@ -134,6 +135,7 @@ class FullMikroTikApp(ctk.CTk):
     def _build_tabs(self):
         self.tabs = NavTabs(self)
         self.tabs.pack(fill="both", expand=True, padx=15, pady=4)
+        self.tabs.on_change = self._on_tab_changed
         self.tab_mon = self.tabs.add("Моніторинг", "Моніторинг", "monitor")
         self.tab_dev = self.tabs.add("Підключені пристрої", "Пристрої", "devices")
         self.tab_topo = self.tabs.add("Топологія", "Топологія", "topology")
@@ -385,8 +387,11 @@ class FullMikroTikApp(ctk.CTk):
         self.mon_live.pack_forget()
         self.mon_usage.pack_forget()
         (self.mon_usage if self._mon_view == "usage" else self.mon_live).pack(fill="both", expand=True)
+        self._wake_loops()
         if self._mon_view == "usage":
             self._render_usage()
+        elif self.samples:
+            self._redraw_charts()
 
     def _iface_changed(self, _value=None):
         self._render_usage()
@@ -407,9 +412,41 @@ class FullMikroTikApp(ctk.CTk):
         else:
             for kind, (rx, tx) in tu.counter_totals(st, now).items():
                 self.usage_cards.set(kind, tu.card_value(rx + tx), show_delta=False)
-        if self._mon_view == "usage":
+        if self._mon_view == "usage" and self._tab_is("Моніторинг"):
             items = tu.buckets(st, self.usage_period.get(), now) if st is not None else []
             self.usage_chart.update_data(items, "Немає даних. Підключіться до роутера.")
+
+    # ---------- економне опитування: швидко лише для відкритої вкладки ----------
+    BACKGROUND_SLOWDOWN = 5      # на прихованій вкладці цикл працює у стільки разів повільніше (події не губляться)
+
+    def _tab_is(self, name):
+        return self.tabs.get() == name
+
+    def _monitor_visible(self):
+        return self._tab_is("Моніторинг") and self._mon_view == "live"
+
+    def _wake_loops(self):
+        self._tab_gen += 1
+
+    def _on_tab_changed(self, name):
+        """Перехід на іншу вкладку: будимо цикли й одразу домальовуємо те, що не оновлювалось у прихованому вигляді."""
+        self._wake_loops()
+        if name == "Моніторинг":
+            if self._mon_view == "live" and self.samples:
+                self._redraw_charts()
+            elif self._mon_view == "usage":
+                self._render_usage()
+        elif name == "Моніторинг Firewall" and self.fw_now:
+            self._render_fw_analytics()
+
+    def _nap(self, seconds, alive=lambda: True):
+        """Пауза між опитуваннями; переривається, якщо цикл зупинили, відключилися чи змінили вкладку."""
+        gen, end = self._tab_gen, time.time() + seconds
+        while time.time() < end and alive() and self.is_connected and gen == self._tab_gen:
+            time.sleep(0.2)
+
+    def _interval(self, base, visible):
+        return base if visible else base * self.BACKGROUND_SLOWDOWN
 
     def _start_usage_loop(self):
         self._usage_gen += 1
@@ -914,8 +951,9 @@ class FullMikroTikApp(ctk.CTk):
     def _on_monitor_data(self, d):
         """Викликається в головному потоці: додає точку в історію й оновлює картки та графіки."""
         self.samples.append((time.time(), float(d["cpu"]), float(d["rx_mbps"]), float(d["tx_mbps"])))
-        self._show_monitor_cards(d)
-        self._redraw_charts()
+        if self._monitor_visible():                   # прихований графік не малюємо — лише збираємо точки
+            self._show_monitor_cards(d)
+            self._redraw_charts()
 
     def _show_monitor_cards(self, d):
         self.mon_cards.set("cpu", float(d["cpu"]))
@@ -952,7 +990,7 @@ class FullMikroTikApp(ctk.CTk):
     def _topology_loop(self):
         while self.topo_live_active and self.is_connected:
             self._fetch_topology()
-            time.sleep(3)
+            self._nap(self._interval(3, self._tab_is("Топологія")), lambda: self.topo_live_active)
 
     def _fetch_topology(self):
         try:
@@ -981,7 +1019,7 @@ class FullMikroTikApp(ctk.CTk):
     def _tunnels_loop(self):
         while self.tun_live_active and self.is_connected:
             self._fetch_tunnels()
-            time.sleep(5)
+            self._nap(self._interval(5, self._tab_is("VPN-тунелі")), lambda: self.tun_live_active)
 
     def _fetch_tunnels(self):
         try:
@@ -1143,7 +1181,7 @@ class FullMikroTikApp(ctk.CTk):
                 self.monitoring_active = False
                 self.after(0, lambda: self.mon_btn.configure(text="Запустити графіки (2с)", fg_color=self.accent_color))
                 break
-            time.sleep(2)
+            self._nap(self._interval(2, self._monitor_visible()), lambda: self.monitoring_active)
 
     def refresh_fw_once(self):
         self._run_bg(self._fetch_fw_stats)
@@ -1161,8 +1199,12 @@ class FullMikroTikApp(ctk.CTk):
 
     def _fw_live_loop(self):
         while self.fw_mon_active and self.is_connected:
-            self._fetch_fw_stats()
-            time.sleep(2)
+            visible = self._tab_is("Моніторинг Firewall")
+            if visible:
+                self._fetch_fw_stats()                # таблиця правил + аналітика
+            else:
+                self._fetch_fw_analytics()            # лише аналітика: історія для графіків не переривається
+            self._nap(self._interval(2, visible), lambda: self.fw_mon_active)
 
     def _fetch_fw_stats(self):
         table = self.fw_table_menu.get()
@@ -1218,7 +1260,8 @@ class FullMikroTikApp(ctk.CTk):
         if should_store(self.fw_samples, now):
             self.fw_samples = add_sample(self.fw_samples, build_sample(now, totals, lists["total"]), now)
             save_history(self.fw_history_file, self.fw_samples)
-        self._render_fw_analytics()
+        if self._tab_is("Моніторинг Firewall"):      # на прихованій вкладці графік не малюємо
+            self._render_fw_analytics()
 
     def _fw_window(self):
         """Різниці історії за обраний період і крок групування для таблиці/графіка."""

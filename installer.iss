@@ -1,5 +1,5 @@
 ﻿; Скрипт інсталятора для Inno Setup 6 (https://jrsoftware.org/isinfo.php)
-; Перед компіляцією зберіть програму: .\build_exe.bat  (має з'явитися dist\micro.exe)
+; Перед компіляцією зберіть програму: .\build_exe.bat  (має з'явитися тека dist\micro з micro.exe)
 
 #define MyAppName "MikroTik Control Center"
 #define MyAppVersion "1.0.0"
@@ -30,7 +30,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\micro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

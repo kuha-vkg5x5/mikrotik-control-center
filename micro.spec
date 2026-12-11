@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('app.ico', '.'), ('oui.csv', '.')]
 binaries = []
-hiddenimports = []
+hiddenimports = ['PIL._tkinter_finder']   # Pillow знаходить Tk через цей модуль
 tmp_ret = collect_all('customtkinter')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('paramiko')
@@ -25,7 +25,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Непотрібні для програми модулі не кладемо в збірку (менший розмір).
+    excludes=['pytest', 'IPython', 'lib2to3', 'tkinter.test', 'idlelib', 'turtledemo'],
     noarchive=False,
     optimize=0,
 )
@@ -34,16 +35,13 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,          # режим «одна тека» (onedir): стартує швидше, ніж один великий exe
     name='micro',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
+    upx=False,                      # UPX сповільнює старт і дратує антивіруси
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -51,4 +49,12 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['app.ico'],
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name='micro',                   # результат: dist\micro\micro.exe
 )

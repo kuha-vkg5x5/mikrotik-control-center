@@ -29,6 +29,6 @@
 pip install -r requirements.txt
 python app_gui.py
 python -m pytest -q
-.\build_exe.bat          # dist\micro.exe
+.\build_exe.bat          # dist\micro\micro.exe (тека dist\micro — це і є програма)
 .\build_installer.bat    # installer_output\MikroTik-Setup.exe (потрібен Inno Setup 6)
 ```

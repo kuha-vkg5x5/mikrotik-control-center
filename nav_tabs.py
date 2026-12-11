@@ -80,6 +80,7 @@ class NavTabs(ctk.CTkFrame):
         self.content = ctk.CTkFrame(self, fg_color="transparent")
         self.content.pack(side="right", fill="both", expand=True)
         self._pages, self._items, self._current = {}, {}, None
+        self.on_change = None          # функція(name): викликається після переходу на іншу вкладку
 
     def add(self, name, label=None, icon="monitor"):
         page = ctk.CTkFrame(self.content, corner_radius=20, fg_color=_pair("surface"))
@@ -104,6 +105,8 @@ class NavTabs(ctk.CTkFrame):
         self._pages[name].pack(fill="both", expand=True)
         self._items[name].selected = True
         self._items[name].redraw()
+        if self.on_change:
+            self.on_change(name)
 
     def get(self):
         return self._current

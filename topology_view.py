@@ -40,6 +40,7 @@ class TopologyView(ctk.CTkFrame):
         self.manual = {}             # id вузла -> (частка_x, частка_y): ручні позиції
         self._pos_router = None      # для якого роутера завантажені позиції
         self._drag = None
+        self._redraw_job = None      # відкладене перемальовування (не частіше ~60 разів на секунду)
 
         self.cards = StatRow(self, [
             ("total", "Пристроїв", "#6C5CE7", "", True),
@@ -64,7 +65,7 @@ class TopologyView(ctk.CTkFrame):
         self._set_text(self.events, "Журнал подій: тут з'являтимуться підключення й відключення пристроїв.\n")
         self._set_text(self.details, DETAILS_HINT)
 
-        self.canvas.bind("<Configure>", lambda e: self.redraw())
+        self.canvas.bind("<Configure>", lambda e: self._schedule_redraw())
         self.canvas.bind("<Button-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
@@ -184,6 +185,21 @@ class TopologyView(ctk.CTkFrame):
         c.create_text(w - 10, h - 13, text="значки можна перетягувати мишею", fill=pal["muted"],
                       font=ui_font(8), anchor="e")
 
+    def _schedule_redraw(self):
+        """Об'єднує серію подій (рух миші, зміна розміру) в одне перемальовування."""
+        if self._redraw_job is None:
+            self._redraw_job = self.after(16, self._run_scheduled_redraw)
+
+    def _run_scheduled_redraw(self):
+        self._redraw_job = None
+        self.redraw()
+
+    def _flush_redraw(self):
+        if self._redraw_job is not None:
+            self.after_cancel(self._redraw_job)
+            self._redraw_job = None
+            self.redraw()
+
     # ------------------------------------------------------------ позиції
 
     def _sync_positions(self, router):
@@ -241,10 +257,11 @@ class TopologyView(ctk.CTkFrame):
         x, y = clamp_point(event.x + d["dx"], event.y + d["dy"], w, h, MARGIN)
         self.manual[d["id"]] = to_fraction(x, y, w, h)
         self.canvas.configure(cursor="fleur")
-        self.redraw()
+        self._schedule_redraw()
 
     def _on_release(self, event):
         d, self._drag = self._drag, None
+        self._flush_redraw()
         self.canvas.configure(cursor="hand2" if self._hit(event.x, event.y) else "")
         if d and d["moved"]:
             self._save_positions()

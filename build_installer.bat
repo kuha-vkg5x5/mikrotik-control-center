@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
 setlocal
-if not exist dist\micro.exe (
-    echo [ПОМИЛКА] Немає dist\micro.exe. Спочатку запустіть build_exe.bat
+if not exist dist\micro\micro.exe (
+    echo [ПОМИЛКА] Немає dist\micro\micro.exe. Спочатку запустіть build_exe.bat
     exit /b 1
 )
 set ISCC=

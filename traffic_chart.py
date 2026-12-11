@@ -34,12 +34,17 @@ class TrafficChart(ctk.CTkFrame):
         self.sum_lbl = ctk.CTkLabel(legend, text="", font=ui_font(13, "bold"))
         self.sum_lbl.pack(side="right")
         self._last = ([], "")
+        self._sig = None          # підпис останнього малюнка: без змін даних/теми графік не перемальовується
 
     def update_data(self, items, empty_text="Немає даних. Підключіться до роутера."):
         """items — tu.buckets(...)."""
         self._last = (items, empty_text)
-        pal = palette(ctk.get_appearance_mode())
         accent = get_accent()
+        sig = (tuple((b["label"], b["rx"], b["tx"]) for b in items), empty_text, accent, ctk.get_appearance_mode())
+        if sig == self._sig:
+            return
+        self._sig = sig
+        pal = palette(ctk.get_appearance_mode())
         self.rx_dot.configure(text_color=accent)
         self.fig.patch.set_facecolor(pal["surface"])
         ax = self.ax
@@ -82,4 +87,5 @@ class TrafficChart(ctk.CTkFrame):
 
     def redraw(self):
         """Перемальовує після зміни теми/акценту."""
+        self._sig = None
         self.update_data(*self._last)
