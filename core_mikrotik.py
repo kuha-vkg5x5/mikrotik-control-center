@@ -11,6 +11,7 @@ from app_paths import data_path
 from internet_status import PING_TARGETS, describe_replies, evaluate, public_traffic, summarize_ping
 from router_logs import normalize as normalize_logs
 from ping_tool import parse_ping_result, normalize_host
+import client_actions as ca
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -240,6 +241,45 @@ class MikroTikManager:
         except Exception as e:
             return parse_ping_result(None, error=e)
         return parse_ping_result(replies)
+
+    def reconnect_client(self, ip, mac):
+        """Змушує клієнта підключитися до мережі заново. Не кидає виняток: результат {'ok','message','method'}.
+
+        Wi-Fi: клієнта вилучають із таблиці підключених. Інакше (дріт): видаляється його ДИНАМІЧНА DHCP-оренда
+        й скидаються його з'єднання. Статичні оренди й правила роутера не чіпаються."""
+        ip = str(ip or "").strip()
+        try:
+            with self.lock:
+                for table in ca.WIFI_TABLES:
+                    reg = (*table, 'registration-table')
+                    ids = ca.wifi_ids(self._try_list(*reg), mac)
+                    if ids:
+                        self.api.path(*reg).remove(*ids)
+                        return ca.wifi_result(len(ids))
+                leases = ca.lease_ids(self._try_list('ip', 'dhcp-server', 'lease'), mac, ip)
+                if leases:
+                    self.api.path('ip', 'dhcp-server', 'lease').remove(*leases)
+                conns = ca.connection_ids(self._try_list('ip', 'firewall', 'connection'), ip)
+                for part in ca.chunks(conns):
+                    self.api.path('ip', 'firewall', 'connection').remove(*part)
+            return ca.wired_result(len(leases), len(conns))
+        except Exception as e:
+            return ca.result(False, f"Помилка роутера: {e}", "error")
+
+    def wake_client(self, mac, interface=None):
+        """Wake-on-LAN: роутер надсилає магічний пакет на MAC. Не кидає виняток."""
+        formatted = ca.format_mac(mac)
+        if not formatted:
+            return ca.result(False, f"Некоректний MAC-адрес: {mac}", "error")
+        try:
+            with self.lock:
+                iface = ca.wol_interface(interface, self._try_list('interface', 'bridge'))
+                if not iface:
+                    return ca.result(False, "Не вдалося визначити інтерфейс для Wake-on-LAN.", "error")
+                list(self.api('/tool/wol', mac=formatted, interface=iface))
+            return ca.wol_result(formatted, iface)
+        except Exception as e:
+            return ca.result(False, f"Помилка роутера: {e}", "error")
 
     def get_interface_counters(self, name):
         """Байтові лічильники інтерфейсу {'rx', 'tx', 'router_name'} або None, якщо такого інтерфейсу немає."""

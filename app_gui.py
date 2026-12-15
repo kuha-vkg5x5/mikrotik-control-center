@@ -18,6 +18,7 @@ from fw_analytics import (build_report, build_sample, deltas, group_by, history_
 from fw_history import add_sample, clear_history, history_path, load_history, save_history, should_store
 from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag, row_text, HEADER as TUNNEL_HEADER
 from topology_view import TopologyView
+from client_actions import device_title
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
 from fonts import apply_default_font, mono_font, ui_font
@@ -83,6 +84,7 @@ class FullMikroTikApp(ctk.CTk):
         self._tab_gen = 0            # збільшується при кожному переході між вкладками (будить цикли опитування)
         self.inet_details = []
         self._dev_rows, self.dev_sel_ip, self.tun_sel_key = [], None, None
+        self._dev_by_ip = {}         # ip -> запис пристрою (mac, інтерфейс) для дій над вибраним клієнтом
         self.inet_file = None
         self._inet_saved = 0.0
         self._inet_gen = 0                                  # номер поточного циклу перевірки (старі цикли самі зупиняються)
@@ -94,7 +96,7 @@ class FullMikroTikApp(ctk.CTk):
         self._build_log_area()      # першою, щоб панель логів завжди мала своє місце внизу, а вкладки займали решту
         self._build_tabs()
         self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.win_btn, self.dev_ping_btn,
-                                self.dev_ping_all_btn, self.tun_ping_btn, self.tun_ping_all_btn]
+                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._apply_modern_theme()
         round_widgets(self)
         self.change_accent(self.settings["accent"])
@@ -187,6 +189,10 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_ping_btn.pack(side="left", padx=4)
         self.dev_ping_all_btn = ctk.CTkButton(dev_ctrl, text="Пінг усіх онлайн", width=140, command=self.ping_all_devices)
         self.dev_ping_all_btn.pack(side="left", padx=4)
+        self.dev_reconnect_btn = ctk.CTkButton(dev_ctrl, text="Перепідключити", width=130, command=self.reconnect_selected_device)
+        self.dev_reconnect_btn.pack(side="left", padx=4)
+        self.dev_wol_btn = ctk.CTkButton(dev_ctrl, text="Розбудити (WoL)", width=130, command=self.wake_selected_device)
+        self.dev_wol_btn.pack(side="left", padx=4)
         self.dev_block_btn = ctk.CTkButton(dev_ctrl, text="Заблокувати IP", width=120, fg_color="#D9534F", hover_color="#B52B27", command=self.block_selected_device)
         self.dev_block_btn.pack(side="right", padx=5)
         self.dev_block_ip = ctk.CTkEntry(dev_ctrl, placeholder_text="IP для блокування", width=150)
@@ -944,7 +950,8 @@ class FullMikroTikApp(ctk.CTk):
             online = sum(1 for d in all_devices if d["state"] == "ONLINE")
             counts = (len(all_devices), online, len(all_devices) - online)
             rows = build_rows(devices)
-            self.after(0, lambda: self._show_devices(counts, rows))
+            by_ip = {d["ip"]: d for d in all_devices}
+            self.after(0, lambda: self._show_devices(counts, rows, by_ip))
         except Exception as e:
             self.log(f"Помилка списку пристроїв: {e}")
 
@@ -961,7 +968,9 @@ class FullMikroTikApp(ctk.CTk):
         self.mon_cards.set("rx", float(d["rx_mbps"]))
         self.mon_cards.set("tx", float(d["tx_mbps"]))
 
-    def _show_devices(self, counts, rows):
+    def _show_devices(self, counts, rows, by_ip=None):
+        if by_ip is not None:
+            self._dev_by_ip = by_ip
         for key, value in zip(("total", "online", "offline"), counts):
             self.dev_cards.set(key, value)
         box = self.dev_table_box
@@ -1127,6 +1136,50 @@ class FullMikroTikApp(ctk.CTk):
             except Exception:
                 pass
         self._ping_dlg = PingDialog(self, title, targets, lambda host: self.mt.ping_host(host, count), self.size_memory)
+
+    # ---------- дії над вибраним клієнтом: перепідключення й розбудження ----------
+
+    def _selected_client(self, title):
+        """Запис вибраного в таблиці пристрою (ip, mac, інтерфейс) або None з поясненням."""
+        if not self.dev_sel_ip:
+            show_info(self, title, "Спочатку клікніть на рядок пристрою в таблиці.")
+            return None
+        device = self._dev_by_ip.get(self.dev_sel_ip)
+        if device is None:
+            show_info(self, title, "Немає даних про цей пристрій. Натисніть «Оновити список пристроїв».")
+            return None
+        return device
+
+    def reconnect_selected_device(self):
+        device = self._selected_client("Перепідключення")
+        if device is None:
+            return
+        if not confirm(self, "Перепідключити клієнта",
+                       f"Відключити {device_title(device)} від мережі?\n\nWi-Fi клієнт підключиться знову сам за кілька секунд. "
+                       "Дротовий клієнт отримає адресу заново й на мить втратить з'єднання.",
+                       ok_text="Перепідключити"):
+            return
+        self._run_bg(self._client_action, "Перепідключення", device, False)
+
+    def wake_selected_device(self):
+        device = self._selected_client("Wake-on-LAN")
+        if device is None:
+            return
+        self._run_bg(self._client_action, "Wake-on-LAN", device, True)
+
+    def _client_action(self, title, device, wake):
+        """Виконується у фоні: дію робить роутер, результат показуємо в головному потоці."""
+        if wake:
+            res = self.mt.wake_client(device.get("mac"), device.get("interface"))
+        else:
+            res = self.mt.reconnect_client(device.get("ip"), device.get("mac"))
+        self.log(f"{title} {device_title(device)}: {res['message']}")
+
+        def show():
+            (show_info if res["ok"] else show_warning)(self, title, res["message"])
+            if res["ok"] and not wake:
+                self.after(4000, self.refresh_devices)        # оновлюємо таблицю, коли клієнт устигне підключитися
+        self.after(0, show)
 
     def ping_selected_device(self):
         if not self.dev_sel_ip:
