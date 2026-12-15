@@ -139,3 +139,59 @@ def test_wake_client_validation_and_errors():
 def test_device_title():
     assert ca.device_title({"hostname": "pc1", "ip": "10.0.0.5"}) == "pc1 (10.0.0.5)"
     assert ca.device_title({"hostname": "", "ip": "10.0.0.5"}) == "10.0.0.5"
+
+
+# ---------- перезавантаження іншого роутера ----------
+
+class FakeApi:
+    def __init__(self, exc=None):
+        self.exc, self.calls, self.closed = exc, [], False
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        if self.exc:
+            raise self.exc
+        return iter([])
+
+    def close(self):
+        self.closed = True
+
+
+def _reboot(api=None, connect_exc=None, host="192.168.50.2", user="admin", pw="x"):
+    from core_mikrotik import reboot_router
+
+    def fake_connect(**kw):
+        if connect_exc:
+            raise connect_exc
+        return api
+    return reboot_router(host, user, pw, connect_fn=fake_connect)
+
+
+def test_reboot_ok():
+    api = FakeApi()
+    res = _reboot(api)
+    assert res["ok"] and api.calls == ["/system/reboot"] and api.closed
+
+
+def test_reboot_connection_drop_is_success():
+    assert _reboot(FakeApi(ConnectionError("closed")))["ok"]
+    assert _reboot(FakeApi(EOFError()))["ok"]
+
+
+def test_reboot_refused_or_connect_failed():
+    assert not _reboot(FakeApi(RuntimeError("not enough permissions")))["ok"]
+    res = _reboot(connect_exc=OSError("timeout"))
+    assert not res["ok"] and "192.168.50.2" in res["message"]
+
+
+def test_reboot_bad_input():
+    assert not _reboot(FakeApi(), host="не ip")["ok"]
+    assert not _reboot(FakeApi(), pw="пароль")["ok"]
+
+
+def test_saved_login_prefers_password_profile():
+    profiles = [{"host": "10.0.0.1", "username": "a", "has_password": False},
+                {"host": "10.0.0.1", "username": "b", "has_password": True},
+                {"host": "10.0.0.2", "username": "c", "has_password": True}]
+    assert ca.saved_login(profiles, "10.0.0.1") == "b"
+    assert ca.saved_login(profiles, "10.0.0.9") is None

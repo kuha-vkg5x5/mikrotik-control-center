@@ -18,7 +18,9 @@ from fw_analytics import (build_report, build_sample, deltas, group_by, history_
 from fw_history import add_sample, clear_history, history_path, load_history, save_history, should_store
 from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag, row_text, HEADER as TUNNEL_HEADER
 from topology_view import TopologyView
-from client_actions import device_title
+from client_actions import device_title, saved_login
+from core_mikrotik import reboot_router
+from reboot_dialog import ask_login
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
 from fonts import apply_default_font, mono_font, ui_font
@@ -96,7 +98,7 @@ class FullMikroTikApp(ctk.CTk):
         self._build_log_area()      # першою, щоб панель логів завжди мала своє місце внизу, а вкладки займали решту
         self._build_tabs()
         self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.win_btn, self.dev_ping_btn,
-                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.tun_ping_btn, self.tun_ping_all_btn]
+                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.dev_reboot_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._apply_modern_theme()
         round_widgets(self)
         self.change_accent(self.settings["accent"])
@@ -193,6 +195,8 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_reconnect_btn.pack(side="left", padx=4)
         self.dev_wol_btn = ctk.CTkButton(dev_ctrl, text="Розбудити (WoL)", width=130, command=self.wake_selected_device)
         self.dev_wol_btn.pack(side="left", padx=4)
+        self.dev_reboot_btn = ctk.CTkButton(dev_ctrl, text="Перезавантажити роутер", width=170, command=self.reboot_selected_router)
+        self.dev_reboot_btn.pack(side="left", padx=4)
         self.dev_block_btn = ctk.CTkButton(dev_ctrl, text="Заблокувати IP", width=120, fg_color="#D9534F", hover_color="#B52B27", command=self.block_selected_device)
         self.dev_block_btn.pack(side="right", padx=5)
         self.dev_block_ip = ctk.CTkEntry(dev_ctrl, placeholder_text="IP для блокування", width=150)
@@ -1166,6 +1170,34 @@ class FullMikroTikApp(ctk.CTk):
         if device is None:
             return
         self._run_bg(self._client_action, "Wake-on-LAN", device, True)
+
+    def reboot_selected_router(self):
+        """Фізичне перезавантаження вибраного пристрою, якщо це MikroTik: окреме підключення за його логіном і паролем."""
+        title = "Перезавантаження роутера"
+        device = self._selected_client(title)
+        if device is None:
+            return
+        ip = device["ip"]
+        user, password = "admin", ""
+        if self.mt.host == ip and self.mt.username:                      # це роутер, до якого ми підключені
+            user, password = self.mt.username, self.mt.password or ""
+        else:
+            saved = saved_login(self.creds.list(), ip)
+            if saved:
+                user, password = saved, self.creds.get_password(ip, saved)
+        if not confirm(self, title, f"ПЕРЕЗАВАНТАЖИТИ роутер {device_title(device)}?\n\nВін буде недоступний близько хвилини, "
+                       "а всі клієнти за ним залишаться без мережі.", ok_text="Далі", kind="warning"):
+            return
+        login = (user, password) if password else ask_login(self, ip, user, password)
+        if not login:
+            return
+        self.log(f"{title}: надсилаю команду на {ip}...")
+        threading.Thread(target=self._reboot_worker, args=(title, device, *login), daemon=True).start()
+
+    def _reboot_worker(self, title, device, user, password):
+        res = reboot_router(device["ip"], user, password)
+        self.log(f"{title} {device_title(device)}: {res['message']}")
+        self.after(0, lambda: (show_info if res["ok"] else show_warning)(self, title, res["message"]))
 
     def _client_action(self, title, device, wake):
         """Виконується у фоні: дію робить роутер, результат показуємо в головному потоці."""

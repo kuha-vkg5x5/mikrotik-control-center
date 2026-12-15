@@ -39,6 +39,38 @@ def build_backup_name(host, custom_name="", add_timestamp=True, now=None):
     return f"{custom_name}_{stamp}" if add_timestamp else custom_name
 
 
+def reboot_router(host, username, password, api_port=8728, connect_fn=connect):
+    """Перезавантажує інший MikroTik (окреме підключення, головне не чіпає). Не кидає виняток: {'ok','message','method'}.
+
+    Після команди роутер сам рве зв'язок — це ознака успіху, а не помилка."""
+    host = str(host or "").strip()
+    try:
+        host = validate_ip(host)
+        str(username).encode("ascii")
+        str(password).encode("ascii")
+    except Exception as e:
+        return ca.result(False, f"Некоректні дані підключення: {e}", "error")
+    try:
+        api = connect_fn(username=str(username).strip(), password=password, host=host, port=int(api_port), timeout=10)
+    except Exception as e:
+        return ca.result(False, f"Не вдалося підключитися до {host}: {e}\nПеревірте логін, пароль і що на ньому ввімкнено API (порт {api_port}).", "error")
+    try:
+        list(api("/system/reboot"))
+    except (OSError, EOFError, ConnectionError):
+        pass                                                   # зв'язок обірвано через перезавантаження
+    except Exception as e:
+        if type(e).__name__ in ("ConnectionClosed", "FatalError"):
+            pass
+        else:
+            return ca.result(False, f"Роутер {host} відмовив у перезавантаженні: {e}", "error")
+    finally:
+        try:
+            api.close()
+        except Exception:
+            pass
+    return ca.result(True, f"Команду перезавантаження надіслано на {host}. Він буде недоступний близько хвилини.", "reboot")
+
+
 class MikroTikManager:
     def __init__(self):
         self.api = None

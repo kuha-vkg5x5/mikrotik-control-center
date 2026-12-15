@@ -103,3 +103,11 @@ def device_title(device):
     name = (device.get("hostname") or "").strip()
     ip = device.get("ip") or "?"
     return f"{name} ({ip})" if name else ip
+
+
+def saved_login(profiles, host):
+    """Логін зі збережених підключень для цієї адреси: перевага тому, де збережено пароль. Або None."""
+    host = str(host or "").strip().lower()
+    mine = [p for p in profiles if str(p.get("host", "")).strip().lower() == host]
+    mine.sort(key=lambda p: not p.get("has_password"))
+    return mine[0]["username"] if mine else None
