@@ -2,7 +2,7 @@ import os, sys, time, threading
 from collections import deque
 import customtkinter as ctk
 from tkinter import filedialog
-from dialogs import confirm, show_info, show_warning
+from dialogs import confirm, show_error, show_info, show_warning
 from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
 from settings import load_settings, save_settings
 from resources import set_window_icon
@@ -21,6 +21,8 @@ from topology_view import TopologyView
 from client_actions import device_title, saved_login
 from core_mikrotik import reboot_router
 from reboot_dialog import ask_login
+import subprocess
+from connect_options import (API_PORT, API_SSL_PORT, connection_hint, find_winbox, parse_port, port_problem, winbox_command)
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
 from fonts import apply_default_font, mono_font, ui_font
@@ -98,7 +100,7 @@ class FullMikroTikApp(ctk.CTk):
         self._build_log_area()      # першою, щоб панель логів завжди мала своє місце внизу, а вкладки займали решту
         self._build_tabs()
         self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.win_btn, self.dev_ping_btn,
-                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.dev_reboot_btn, self.tun_ping_btn, self.tun_ping_all_btn]
+                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.dev_reboot_btn, self.winbox_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._apply_modern_theme()
         round_widgets(self)
         self.change_accent(self.settings["accent"])
@@ -117,6 +119,13 @@ class FullMikroTikApp(ctk.CTk):
         self.user_in.pack(side="left", padx=5)
         self.pass_in = ctk.CTkEntry(top, placeholder_text="Пароль", show="*", width=110)
         self.pass_in.pack(side="left", padx=5)
+        self.port_in = ctk.CTkEntry(top, placeholder_text="Порт", width=58)
+        self.port_in.insert(0, str(self.settings["api_port"]))
+        self.port_in.pack(side="left", padx=(5, 2))
+        self.ssl_chk = ctk.CTkCheckBox(top, text="SSL", width=50, checkbox_width=20, checkbox_height=20, command=self._ssl_toggled)
+        self.ssl_chk.pack(side="left", padx=(2, 4))
+        if self.settings["use_ssl"]:
+            self.ssl_chk.select()
         self.conn_btn = ctk.CTkButton(top, text="Підключитись", width=115, command=self.toggle_conn)
         self.conn_btn.pack(side="left", padx=8)
         self.remember_chk = ctk.CTkCheckBox(top, text="Запам'ятати", width=100, checkbox_width=20, checkbox_height=20)
@@ -127,6 +136,8 @@ class FullMikroTikApp(ctk.CTk):
         self.look_btn.pack(side="right", padx=8)
         self.win_btn = ctk.CTkButton(top, text="Вікна", width=80, command=self.open_layout)
         self.win_btn.pack(side="right", padx=4)
+        self.winbox_btn = ctk.CTkButton(top, text="WinBox", width=90, command=self.open_winbox)
+        self.winbox_btn.pack(side="right", padx=4)
 
     def _build_info_bar(self):
         bar = ctk.CTkFrame(self, fg_color="transparent")
@@ -801,6 +812,36 @@ class FullMikroTikApp(ctk.CTk):
             self.creds.delete(host, user)
         self.after(0, self._refresh_profiles)
 
+    def _ssl_toggled(self):
+        """Галочка SSL перемикає стандартний порт API: 8728 <-> 8729 (власний порт не чіпаємо)."""
+        current = self.port_in.get().strip()
+        new = {True: {str(API_PORT): str(API_SSL_PORT)}, False: {str(API_SSL_PORT): str(API_PORT)}}[bool(self.ssl_chk.get())].get(current)
+        if new:
+            self.port_in.delete(0, "end")
+            self.port_in.insert(0, new)
+
+    def open_winbox(self):
+        """Запускає WinBox (порт 8291) для адреси з верхнього рядка. Пароль вводиться у вікні WinBox."""
+        host = self.host_in.get().strip()
+        if not host:
+            show_info(self, "WinBox", "Спочатку введіть IP роутера.")
+            return
+        exe = find_winbox(self.settings.get("winbox_path", ""))
+        if not exe:
+            show_info(self, "WinBox", "Не знайшов WinBox на цьому комп'ютері. Вкажіть файл winbox.exe або winbox64.exe "
+                      "(завантажити його можна з mikrotik.com/download).")
+            exe = filedialog.askopenfilename(title="Де лежить WinBox?", filetypes=[("WinBox", "*.exe")])
+            if not exe:
+                return
+        try:
+            subprocess.Popen(winbox_command(exe, host, self.user_in.get()))
+        except OSError as e:
+            show_error(self, "WinBox", f"Не вдалося запустити WinBox: {e}")
+            return
+        self.settings["winbox_path"] = exe
+        save_settings(self.settings)
+        self.log(f"Запущено WinBox для {host} (порт 8291). Введіть пароль у його вікні.")
+
     def toggle_conn(self):
         if not self.is_connected:
             threading.Thread(target=self._connect_worker, daemon=True).start()
@@ -831,12 +872,23 @@ class FullMikroTikApp(ctk.CTk):
         try:
             host, user, password = self.host_in.get(), self.user_in.get(), self.pass_in.get()
             remember = bool(self.remember_chk.get())
-            self.mt.connect_all(host, user, password)
+            use_ssl = bool(self.ssl_chk.get())
+            port = parse_port(self.port_in.get(), API_SSL_PORT if use_ssl else API_PORT)
+            if port is None:
+                self.log("Некоректний порт: введіть число від 1 до 65535.")
+                return
+            problem = port_problem(port)
+            if problem:
+                self.log(problem)
+                self.after(0, lambda: show_info(self, "Порт не підходить", problem))
+                return
+            self.mt.connect_all(host, user, password, api_port=port, use_ssl=use_ssl)
             ifaces = self.mt.get_interfaces()
             self.is_connected = True
             self._remember_after_connect(host, user, password, remember)
             self.settings["host"] = self.host_in.get().strip()
             self.settings["username"] = self.user_in.get().strip()
+            self.settings["api_port"], self.settings["use_ssl"] = port, use_ssl
             save_settings(self.settings)
             self.after(0, lambda: self.conn_btn.configure(text="Відключитись", fg_color="#D9534F"))
             if ifaces:
@@ -850,7 +902,8 @@ class FullMikroTikApp(ctk.CTk):
             self._start_internet_loop()
             self._start_usage_loop()
         except Exception as e:
-            self.log(f"Помилка підключення: {e}")
+            hint = connection_hint(e, parse_port(self.port_in.get()) or API_PORT)
+            self.log(f"Помилка підключення: {hint or e}")
 
     # ---------- інтернет ----------
     def _start_internet_loop(self):

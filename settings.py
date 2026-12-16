@@ -13,6 +13,9 @@ SETTINGS_FILE = data_path("settings.json")
 DEFAULTS = {
     "host": "192.168.50.1",
     "username": "admin",
+    "api_port": 8728,                  # порт API роутера (8729 — API з SSL)
+    "use_ssl": False,
+    "winbox_path": "",                 # де лежить winbox.exe (знаходимо автоматично або питаємо один раз)
     "theme": "Dark",
     "accent": "Violet",
     "wan_names": "WAN, ether1, pppoe-out1",
@@ -37,6 +40,13 @@ def _clean(raw):
         value = raw.get(key)
         if isinstance(value, str) and value.strip():
             result[key] = value.strip()
+    port = raw.get("api_port")
+    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+        result["api_port"] = port
+    result["use_ssl"] = raw.get("use_ssl") is True
+    wb = raw.get("winbox_path")
+    if isinstance(wb, str):
+        result["winbox_path"] = wb.strip()
     if raw.get("theme") in THEMES:
         result["theme"] = raw["theme"]
     custom = raw.get("custom_accent")

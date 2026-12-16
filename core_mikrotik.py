@@ -12,6 +12,7 @@ from internet_status import PING_TARGETS, describe_replies, evaluate, public_tra
 from router_logs import normalize as normalize_logs
 from ping_tool import parse_ping_result, normalize_host
 import client_actions as ca
+from connect_options import make_ssl_context
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -81,7 +82,7 @@ class MikroTikManager:
         self.api_port = 8728
         self.ssh_port = 22
 
-    def connect_all(self, host, username, password, api_port=8728, ssh_port=22):
+    def connect_all(self, host, username, password, api_port=8728, ssh_port=22, use_ssl=False):
         try:
             username.encode('ascii')
             password.encode('ascii')
@@ -95,12 +96,14 @@ class MikroTikManager:
         self.ssh_port = int(ssh_port)
 
         with self.lock:
+            options = {"ssl_wrapper": make_ssl_context().wrap_socket} if use_ssl else {}
             self.api = connect(
                 username=self.username,
                 password=self.password,
                 host=self.host,
                 port=self.api_port,
-                timeout=10
+                timeout=10,
+                **options
             )
 
     def close(self):
