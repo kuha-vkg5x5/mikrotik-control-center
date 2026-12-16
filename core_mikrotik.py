@@ -13,6 +13,7 @@ from router_logs import normalize as normalize_logs
 from ping_tool import parse_ping_result, normalize_host
 import client_actions as ca
 from connect_options import make_ssl_context
+import wan_status
 
 def validate_ip(value: str) -> str:
     """Перевіряє IP-адресу. Повертає чисту адресу або кидає ValueError."""
@@ -261,7 +262,10 @@ class MikroTikManager:
         with self.lock:
             routes, route_note = self._read_default_routes()
             identity = next(iter(self._try_list('system', 'identity')), {})
+            running = {str(i.get('name')): str(i.get('running')).lower() in ('true', 'yes') for i in self._try_list('interface')}
         details.append(route_note)
+        wan = wan_status.summarize(routes, running)
+        details.extend(wan_status.detail_lines(wan))
         traffic = None
         if not any(p["received"] > 0 for p in pings.values()):      # ICMP мовчить: дивимось на трафік клієнтів
             with self.lock:
@@ -275,6 +279,7 @@ class MikroTikManager:
                            + (f" (приклад {traffic['example']})" if traffic["example"] else ""))
         status = evaluate(pings, routes, traffic)
         status["router_name"] = identity.get("name") or "router"
+        status["wan"] = wan
         status["details"] = details
         return status
 

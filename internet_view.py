@@ -35,6 +35,8 @@ class InternetPanel(ctk.CTkFrame):
         self.main.pack(fill="x")
         self.extra = ctk.CTkLabel(text, text="", font=ui_font(12), anchor="w", text_color=_pair("muted"))
         self.extra.pack(fill="x")
+        self.wan = ctk.CTkLabel(text, text="", font=ui_font(12, "bold"), anchor="w")
+        self.wan.pack(fill="x")
         self.open_btn = ctk.CTkButton(self, text="Історія й логи", width=130, command=on_open)
         self.open_btn.pack(side="right", padx=(4, 14))
         self.refresh_btn = ctk.CTkButton(self, text="Перевірити зараз", width=150, command=on_refresh or (lambda: None))
@@ -59,6 +61,12 @@ class InternetPanel(ctk.CTkFrame):
         self.dot.configure(text_color=color)
         self.main.configure(text=main)
         self.extra.configure(text=extra)
+        wan = (status or {}).get("wan")
+        if wan:
+            self.wan.configure(text=wan["text"], text_color=WARN if wan["level"] == "warn" else GOOD)
+            self.wan.pack(fill="x")
+        else:
+            self.wan.pack_forget()
 
 
 class InternetDialog(ctk.CTkToplevel):
