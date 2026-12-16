@@ -3,7 +3,7 @@ from collections import deque
 import customtkinter as ctk
 from tkinter import filedialog
 from dialogs import confirm, show_error, show_info, show_warning
-from core_mikrotik import MikroTikManager, validate_ip, build_backup_name
+from core_mikrotik import MikroTikManager, build_backup_name
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
@@ -13,7 +13,7 @@ from appearance import AppearanceDialog
 from ui_apply import restyle
 from stat_cards import StatRow
 from chart_panel import ChartPanel
-from fw_analytics import (build_report, build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
+from fw_analytics import (build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
                           summarize_address_lists, summarize_rules, window_deltas)
 from fw_history import add_sample, clear_history, history_path, load_history, save_history, should_store
 from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag, row_text, HEADER as TUNNEL_HEADER
@@ -22,6 +22,7 @@ from client_actions import device_title, saved_login
 from core_mikrotik import reboot_router
 from reboot_dialog import ask_login
 import subprocess
+import fw_blocking
 from connect_options import (API_PORT, API_SSL_PORT, connection_hint, find_winbox, parse_port, port_problem, winbox_command)
 from devices_view import DOT, ONLINE_COLOR, OFFLINE_COLOR, build_header, build_rows, build_summary
 from router_info import format_router_summary, format_router_details
@@ -156,8 +157,6 @@ class FullMikroTikApp(ctk.CTk):
         self.tab_topo = self.tabs.add("Топологія", "Топологія", "topology")
         self.tab_vpn = self.tabs.add("VPN-тунелі", "VPN-тунелі", "vpn")
         self.tab_fw_mon = self.tabs.add("Моніторинг Firewall", "Firewall-монітор", "firewall")
-        self.tab_deploy = self.tabs.add("Заливка конфігу", "Заливка конфігу", "deploy")
-        self.tab_net = self.tabs.add("Firewall / VPN / Queues", "Правила й черги", "rules")
         self.tab_bkp = self.tabs.add("Резервні копії", "Резервні копії", "backup")
 
         mon_top = ctk.CTkFrame(self.tab_mon, fg_color="transparent")
@@ -308,8 +307,20 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_cards.pack(fill="x", pady=(0, 4))
         fw_mid = ctk.CTkFrame(self.fw_analytics_frame, fg_color="transparent")
         fw_mid.pack(fill="both", expand=True)
-        self.fw_report_box = ctk.CTkTextbox(fw_mid, width=400, font=ui_font(11), wrap="word")
-        self.fw_report_box.pack(side="right", fill="y", padx=(6, 5), pady=2)
+        fw_right = ctk.CTkFrame(fw_mid, fg_color="transparent", width=470)
+        fw_right.pack(side="right", fill="y", padx=(6, 5), pady=2)
+        fw_right.pack_propagate(False)
+        self.fw_right = fw_right        # порожнє місце: поверх нього лежить панель «Блокування» (до самого низу вікна)
+        self.fw_block_panel = ctk.CTkFrame(self, corner_radius=14)
+        self.fw_block_panel.pack_propagate(False)             # розмір панелі задаємо ми, а не її вміст
+        ctk.CTkLabel(self.fw_block_panel, text="Блокування", font=ui_font(13, "bold"), anchor="w").pack(side="top", fill="x", padx=12, pady=(8, 0))
+        self.fw_blocking_box = ctk.CTkTextbox(self.fw_block_panel, font=ui_font(11), wrap="word", state="disabled")
+        self.fw_blocking_box.pack(side="top", fill="both", expand=True, padx=6, pady=6)
+        self._blocking_lines, self._blocking_shown = [], None
+        self._sync_job = None
+        self.bind("<Configure>", lambda e: self._schedule_block_sync() if e.widget is self else None, add="+")
+        self._blocking_at = 0.0
+        self._show_blocking()
         self.fw_chart = ChartPanel(fw_mid, "Блокування", [
             {"key": "wan", "label": "WAN", "unit": "pkt", "color": ORANGE, "band": True},
             {"key": "rest", "label": "решта", "unit": "pkt", "color": "accent", "band": False}], height=1.6)
@@ -326,38 +337,6 @@ class FullMikroTikApp(ctk.CTk):
         self._show_fw_view("Аналітика")
         self._render_fw_analytics()
 
-        self.rname_in = ctk.CTkEntry(self.tab_deploy, placeholder_text="Нове ім'я роутера (Identity)", width=260)
-        self.rname_in.pack(pady=8)
-        self.lan_in = ctk.CTkEntry(self.tab_deploy, placeholder_text="LAN IP (напр. 192.168.10.1/24)", width=260)
-        self.lan_in.pack(pady=8)
-        self.deploy_btn = ctk.CTkButton(self.tab_deploy, text="Обрати .rsc.j2 шаблон та залити", command=self.run_deploy)
-        self.deploy_btn.pack(pady=15)
-
-        fw_row = ctk.CTkFrame(self.tab_net, fg_color="transparent")
-        fw_row.pack(fill="x", pady=6)
-        self.fw_ip = ctk.CTkEntry(fw_row, placeholder_text="IP для блокування", width=200)
-        self.fw_ip.pack(side="left", padx=5)
-        self.fw_btn = ctk.CTkButton(fw_row, text="Додати в Blocklist", width=160, command=self.run_fw)
-        self.fw_btn.pack(side="left", padx=5)
-
-        vpn_row = ctk.CTkFrame(self.tab_net, fg_color="transparent")
-        vpn_row.pack(fill="x", pady=6)
-        self.vpn_u = ctk.CTkEntry(vpn_row, placeholder_text="VPN Логін", width=130)
-        self.vpn_u.pack(side="left", padx=5)
-        self.vpn_p = ctk.CTkEntry(vpn_row, placeholder_text="VPN Пароль", width=130)
-        self.vpn_p.pack(side="left", padx=5)
-        self.vpn_btn = ctk.CTkButton(vpn_row, text="Створити L2TP VPN", width=160, command=self.run_vpn)
-        self.vpn_btn.pack(side="left", padx=5)
-
-        q_row = ctk.CTkFrame(self.tab_net, fg_color="transparent")
-        q_row.pack(fill="x", pady=6)
-        self.q_ip = ctk.CTkEntry(q_row, placeholder_text="IP клієнта (192.168.88.50)", width=160)
-        self.q_ip.pack(side="left", padx=5)
-        self.q_lim = ctk.CTkEntry(q_row, placeholder_text="Ліміт Up/Down (20M/50M)", width=150)
-        self.q_lim.pack(side="left", padx=5)
-        self.q_btn = ctk.CTkButton(q_row, text="Обмежити швидкість", width=160, command=self.run_queue)
-        self.q_btn.pack(side="left", padx=5)
-
         ctk.CTkLabel(self.tab_bkp, text="Створює .backup та .rsc на роутері, завантажує в папку backups (у даних програми) і видаляє з роутера.").pack(pady=15)
         name_row = ctk.CTkFrame(self.tab_bkp, fg_color="transparent")
         name_row.pack(pady=6)
@@ -368,7 +347,7 @@ class FullMikroTikApp(ctk.CTk):
         self.bkp_stamp.pack(side="left", padx=10)
         self.bkp_btn = ctk.CTkButton(self.tab_bkp, text="Зробити повний Backup + Export зараз", height=40, command=self.run_backup)
         self.bkp_btn.pack(pady=10)
-        self.styled_buttons = [self.deploy_btn, self.fw_btn, self.vpn_btn, self.q_btn, self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.topo_reset_btn, self.tun_refresh_btn, self.fw_export_btn]
+        self.styled_buttons = [self.bkp_btn, self.fw_refresh_btn, self.dev_refresh_btn, self.topo_refresh_btn, self.topo_reset_btn, self.tun_refresh_btn, self.fw_export_btn]
 
     # ---------- споживання трафіку ----------
     def _build_usage_page(self):
@@ -457,8 +436,12 @@ class FullMikroTikApp(ctk.CTk):
                 self._redraw_charts()
             elif self._mon_view == "usage":
                 self._render_usage()
-        elif name == "Моніторинг Firewall" and self.fw_now:
-            self._render_fw_analytics()
+        elif name == "Моніторинг Firewall":
+            if self.fw_now:
+                self._render_fw_analytics()
+            if self.is_connected:
+                threading.Thread(target=self._fetch_blocking, daemon=True).start()
+        self._schedule_block_sync()
 
     def _nap(self, seconds, alive=lambda: True):
         """Пауза між опитуваннями; переривається, якщо цикл зупинили, відключилися чи змінили вкладку."""
@@ -635,7 +618,7 @@ class FullMikroTikApp(ctk.CTk):
         size = self.settings["table_font"]
         for box in (self.dev_table_box, self.tun_box, self.fw_history_box, self.fw_table_box):
             box.configure(font=mono_font(size))
-        for box in (self.fw_report_box, self.log_box):
+        for box in (self.fw_blocking_box, self.log_box):
             box.configure(font=ui_font(size + 1))
 
     def reset_layout(self):
@@ -866,6 +849,7 @@ class FullMikroTikApp(ctk.CTk):
             self.iface_menu.configure(values=["Спочатку підключіться"])
             self.iface_menu.set("Спочатку підключіться")
             self.info_lbl.configure(text=NO_ROUTER_TEXT)
+            self._set_blocking_lines([])
             self.log("Відключено.")
 
     def _connect_worker(self):
@@ -899,6 +883,7 @@ class FullMikroTikApp(ctk.CTk):
             self._fetch_topology()
             self._fetch_tunnels()
             self._fetch_fw_analytics()
+            self._fetch_blocking(True)
             self._start_internet_loop()
             self._start_usage_loop()
         except Exception as e:
@@ -1323,6 +1308,7 @@ class FullMikroTikApp(ctk.CTk):
 
     def refresh_fw_once(self):
         self._run_bg(self._fetch_fw_stats)
+        self._run_bg(self._fetch_blocking, True)
 
     def toggle_fw_live(self):
         if not self.is_connected:
@@ -1368,6 +1354,74 @@ class FullMikroTikApp(ctk.CTk):
         for frame in frames.values():
             frame.pack_forget()
         frames[name].pack(fill="both", expand=True)
+        self._schedule_block_sync()
+
+    def _fetch_blocking(self, force=False):
+        """Читає DNS/NAT/filter/log для панелі «Блокування», не частіше ніж раз на 10 с."""
+        if not force and time.time() - self._blocking_at < 10:
+            return
+        self._blocking_at = time.time()
+        try:
+            lines = fw_blocking.render(fw_blocking.analyze(self.mt.get_blocking_snapshot()))
+        except Exception as e:
+            self._blocking_at = 0.0
+            self.log(f"Помилка читання блокувань: {e}")
+            return
+        self.after(0, lambda: self._set_blocking_lines(lines))
+
+    def _set_blocking_lines(self, lines):
+        self._blocking_lines = lines
+        self._show_blocking()
+
+    def _show_blocking(self):
+        """Малює панель: перевірки блокувань + правила, що реально працюють. Не чіпає текст, якщо він не змінився (щоб не збивати прокрутку)."""
+        top = self.fw_now[1] if self.fw_now else []
+        lines = (self._blocking_lines or [("text", "Підключіться до роутера: тут з'являться обхід DNS, логування й address-list.")])
+        if self._blocking_lines:
+            lines = lines + fw_blocking.render_top_rules(top)
+        if lines == self._blocking_shown:
+            return
+        self._blocking_shown = lines
+        box = self.fw_blocking_box
+        tb = box._textbox
+        tb.tag_config("head", foreground=self.accent_color)
+        for tag, color in (("ok", GOOD), ("warn", ORANGE), ("bad", BAD)):
+            tb.tag_config(tag, foreground=color)
+        y = tb.yview()[0]
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        for style, text in lines:
+            tb.insert("end", text + "\n", style if style in ("head", "ok", "warn", "bad") else ())
+        box.configure(state="disabled")
+        tb.yview_moveto(y)
+
+    def _schedule_block_sync(self):
+        if getattr(self, "_sync_job", 1) is None:               # до створення панелі (під час побудови вкладок) нічого не робимо
+            self._sync_job = self.after(60, self._sync_block_panel)
+
+    def _sync_block_panel(self):
+        """Панель «Блокування» лежить над правою колонкою Аналітики й тягнеться донизу вікна; панель логів стає вужчою."""
+        self._sync_job = None
+        try:
+            show = self._tab_is("Моніторинг Firewall") and self.fw_view.get() == "Аналітика"
+            if show:
+                self.update_idletasks()
+                x = self.fw_right.winfo_rootx() - self.winfo_rootx()
+                y = self.fw_right.winfo_rooty() - self.winfo_rooty()
+                w, h = self.fw_right.winfo_width(), self.winfo_height() - y - 12
+                if w < 100 or h < 100:
+                    return
+                self.fw_block_panel.configure(width=w, height=h)       # розмір у customtkinter задається через configure
+                self.fw_block_panel.place(x=x, y=y)
+                self.fw_block_panel.lift()
+                right = max(15, self.winfo_width() - x + 8)
+            else:
+                self.fw_block_panel.place_forget()
+                right = 15
+            for widget in (self.log_box, self.log_grip):
+                widget.pack_configure(padx=(15, right))
+        except Exception:
+            pass
 
     def _wan_names_changed(self):
         text = self.wan_in.get().strip()
@@ -1428,13 +1482,7 @@ class FullMikroTikApp(ctk.CTk):
 
         self.fw_chart.update_data([d["t"] for d in ds],
                                   {"wan": [d["wan"] for d in ds], "rest": [d["total"] - d["wan"] for d in ds]})
-        lines = build_report(shown, top, lists, grouped, self._fmt_time)
-        if cumulative:
-            lines.insert(0, "Лічильники роутера з моменту останнього скидання/перезавантаження.")
-        if len(self.fw_samples) < 2:
-            lines.append("")
-            lines.append("Історія щойно почала накопичуватись: графік з'явиться після двох знімків (≈30 с автооновлення).")
-        self._set_box(self.fw_report_box, "\n".join(lines))
+        self._show_blocking()
 
         head = f"{'ЧАС':<12} | {'WAN':>9} | {'INVALID':>9} | {'INPUT':>9} | {'FORWARD':>9} | {'OUTPUT':>9} | {'УСЬОГО':>9} | IP У СПИСКАХ"
         rows = [head, "-" * len(head)]
@@ -1481,35 +1529,6 @@ class FullMikroTikApp(ctk.CTk):
         table = self.fw_table_menu.get()
         self._run_bg(lambda: (self.mt.reset_firewall_counters(table), self.log(f"Лічильники {table.upper()} скинуто."), self._fetch_fw_stats()))
 
-
-    def run_deploy(self):
-        path = filedialog.askopenfilename(filetypes=[("Jinja2 / RSC Templates", "*.j2 *.rsc")])
-        if path:
-            self._run_bg(self._worker_deploy, path, {"router_name": self.rname_in.get(), "lan_ip": self.lan_in.get()})
-
-    def _worker_deploy(self, path, ctx):
-        try:
-            self.log("Завантаження шаблону...")
-            out = self.mt.deploy_template(path, ctx)
-            self.log(f"Застосовано! Відповідь: {out.strip() or 'OK'}")
-        except Exception as e:
-            self.log(f"Помилка заливки: {e}")
-
-    def run_fw(self):
-        try:
-            ip = validate_ip(self.fw_ip.get())
-        except ValueError as e:
-            show_warning(self, "Увага", str(e))
-            return
-        self._run_bg(lambda: (self.mt.add_firewall_block(ip), self.log(f"IP {ip} заблоковано.")))
-
-    def run_vpn(self):
-        user, pwd = self.vpn_u.get().strip(), self.vpn_p.get()
-        self._run_bg(lambda: (self.mt.create_vpn_user(user, pwd), self.log(f"VPN користувач {user} створений.")))
-
-    def run_queue(self):
-        ip, lim = self.q_ip.get().strip(), self.q_lim.get().strip()
-        self._run_bg(lambda: (self.mt.set_simple_queue(f"Limit{ip}", ip, lim), self.log(f"Чергу {lim} для {ip} створено.")))
 
     def run_backup(self):
         name = self.bkp_name.get().strip()

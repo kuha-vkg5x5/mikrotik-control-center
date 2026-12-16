@@ -189,6 +189,20 @@ class MikroTikManager:
             eoip = self._try_list('interface', 'eoip')
         return build_tunnel_rows(wg_peers, ppp_active, l2tp_clients, eoip)
 
+    def get_blocking_snapshot(self):
+        """Таблиці для розділу «Блокування»: DNS, NAT/filter/raw, address-list і журнал. Відсутня таблиця = []."""
+        with self.lock:
+            return {
+                "dns": next(iter(self._try_list('ip', 'dns')), {}),
+                "dns_static": self._try_list('ip', 'dns', 'static'),
+                "nat": self._try_list('ip', 'firewall', 'nat'),
+                "filter": self._try_list('ip', 'firewall', 'filter'),
+                "raw": self._try_list('ip', 'firewall', 'raw'),
+                "address_list": self._try_list('ip', 'firewall', 'address-list'),
+                "log": self._try_list('log'),
+                "logging_cfg": self._try_list('system', 'logging'),
+            }
+
     def get_firewall_stats(self, table="filter"):
         with self.lock:
             rules = list(self.api.path('ip', 'firewall', table))
