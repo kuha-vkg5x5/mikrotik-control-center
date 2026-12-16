@@ -5,7 +5,7 @@ from functools import lru_cache
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
-from ui_theme import BAD, GOOD, delta_info, format_count, get_accent, gradient_for, palette
+from ui_theme import BAD, GOOD, format_count, get_accent, gradient_for, palette
 from fonts import ui_font
 
 CARD_HEIGHT = 92          # при масштабі 100%
@@ -50,11 +50,7 @@ class StatCard(tk.Canvas):
             self._text = format_count(value)
         else:
             self._text = f"{value:g}" if isinstance(value, float) else str(value)
-        self._delta = None
-        if show_delta and value is not None:
-            arrow, pct, color = delta_info(self._prev, value, self._good_up)
-            if arrow:
-                self._delta = (f"{arrow}{pct}", color)
+        self._delta = None          # біла плашка зі зміною (↑14%) прибрана: на картці лише число
         if value is not None:
             self._prev = value
         self._draw_texts()
