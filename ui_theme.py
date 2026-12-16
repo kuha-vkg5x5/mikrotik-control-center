@@ -6,25 +6,26 @@ import colorsys
 
 # Основні кольори. «surface» — картки, «bg» — фон вікна. Дві теми: ніч (DARK) і день (LIGHT).
 DARK = {
-    "bg": "#0D0E14",
-    "surface": "#161823",
-    "surface2": "#1E2030",
-    "border": "#2B2E42",
-    "text": "#F2F3FA",
-    "muted": "#8D91AA",
-    "chart_bg": "#161823",
-    "grid": "#262A3D",
+    "bg": "#151517",
+    "surface": "#1F1F23",
+    "surface2": "#2A2A2F",
+    "border": "#3A3A41",
+    "text": "#F3F2F0",
+    "muted": "#9C9AA3",
+    "chart_bg": "#1F1F23",
+    "grid": "#2F2F36",
 }
 LIGHT = {
-    "bg": "#EEF1F8",
+    "bg": "#FFF1E6",
     "surface": "#FFFFFF",
-    "surface2": "#F4F6FC",
-    "border": "#E2E6F0",
-    "text": "#1E2333",
-    "muted": "#7A8196",
+    "surface2": "#FFEADB",
+    "border": "#F6D9C4",
+    "text": "#2D2622",
+    "muted": "#9A8576",
     "chart_bg": "#FFFFFF",
-    "grid": "#E6E9F2",
+    "grid": "#F5E3D4",
 }
+BASE_PALETTES = {"dark": dict(DARK), "light": dict(LIGHT)}      # заводські кольори (для «Скинути фон»)
 
 GOOD = "#34C759"
 BAD = "#FF453A"
@@ -35,6 +36,7 @@ CYAN = "#2EC4B6"
 
 # Готові акценти: назва -> основний колір. Колір «при наведенні» рахується автоматично.
 ACCENT_PRESETS = {
+    "Orange": "#F28C45",
     "Violet": VIOLET,
     "Blue": "#2F80ED",
     "Teal": "#14B8A6",
@@ -119,6 +121,39 @@ def set_accent(color):
 
 def get_accent():
     return _STATE["accent"]
+
+
+def derive_palette(bg, dark):
+    """З одного кольору фону робить повну палітру (картки, рамки, сітка, текст) під темну або світлу тему."""
+    if dark:
+        text = "#F3F2F0"
+        pal = {"bg": bg, "surface": lighten(bg, 0.07), "surface2": lighten(bg, 0.13), "border": lighten(bg, 0.22),
+               "grid": lighten(bg, 0.16)}
+        pal["chart_bg"] = pal["surface"]
+    else:
+        text = "#2D2622"
+        pal = {"bg": bg, "surface": lighten(bg, 0.75), "surface2": darken(bg, 0.03), "border": darken(bg, 0.09),
+               "grid": darken(bg, 0.06)}
+        pal["chart_bg"] = pal["surface"]
+    pal["text"] = text
+    pal["muted"] = mix(text, bg, 0.5)
+    return pal
+
+
+def apply_background(mode, bg=None):
+    """Змінює палітру теми ('dark'/'light') на місці: bg=None — заводські кольори. Повертає {старий: новий} для зміни вже створених віджетів."""
+    dark = str(mode).lower() != "light"
+    target = DARK if dark else LIGHT
+    new = dict(BASE_PALETTES["dark" if dark else "light"])
+    if bg and is_valid_hex(bg):
+        new = derive_palette(bg.upper(), dark)
+    mapping = {}
+    for key, value in new.items():
+        old = target[key]
+        if old.upper() != value.upper():
+            mapping[old.upper()] = value
+        target[key] = value
+    return mapping
 
 
 def palette(mode):

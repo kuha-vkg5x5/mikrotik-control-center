@@ -17,7 +17,7 @@ from fonts import ui_font
 ONLINE = "#2ECC71"
 OFFLINE = "#E74C3C"
 WARN = "#FF9F1C"
-ROUTER = "#6C5CE7"
+ROUTER = "#F28C45"
 LINK = "#2F8FE6"
 
 PALETTES = {name: {"bg": p["surface2"], "edge": mix(p["border"], p["muted"], 0.35), "text": p["text"],
@@ -43,7 +43,7 @@ class TopologyView(ctk.CTkFrame):
         self._redraw_job = None      # відкладене перемальовування (не частіше ~60 разів на секунду)
 
         self.cards = StatRow(self, [
-            ("total", "Пристроїв", "#6C5CE7", "", True),
+            ("total", "Пристроїв", "#F28C45", "", True),
             ("online", "Онлайн", ONLINE, "", True),
             ("offline", "Офлайн", OFFLINE, "", False),
         ])

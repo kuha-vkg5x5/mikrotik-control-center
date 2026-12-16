@@ -28,13 +28,15 @@ def _pair(key):
 class AppearanceDialog(ctk.CTkToplevel):
     """Живе налаштування: кожна зміна одразу застосовується через on_theme(тема) і on_accent(назва, hex)."""
 
-    def __init__(self, parent, theme, accent, custom_hex, on_theme, on_accent):
+    def __init__(self, parent, theme, accent, custom_hex, on_theme, on_accent, backgrounds=None, on_background=None):
         super().__init__(parent)
         self.title("Вигляд")
         self.resizable(False, False)
         self.configure(fg_color=_pair("bg"))
         self.transient(parent)
         self._on_theme, self._on_accent = on_theme, on_accent
+        self._on_background = on_background
+        self._backgrounds = dict(backgrounds or {})          # {'dark': '#...' або '', 'light': ...}
         self.accent = accent
         self.custom_hex = custom_hex if is_valid_hex(custom_hex) else DEFAULT_CUSTOM
 
@@ -68,6 +70,9 @@ class AppearanceDialog(ctk.CTkToplevel):
         self.err = ctk.CTkLabel(card, text="", text_color="#FF5555", font=ui_font(11))
         self.err.pack(anchor="w", padx=22)
 
+        if on_background:
+            self._build_background_section(card)
+
         self.done_btn = ctk.CTkButton(card, text="Готово", width=120, height=34, corner_radius=17, command=self.destroy)
         self.done_btn.pack(pady=(8, 18))
         self._mark_selected()
@@ -75,12 +80,69 @@ class AppearanceDialog(ctk.CTkToplevel):
         self.bind("<Escape>", lambda e: self.destroy())
         self.after(10, self._place, parent)
 
+    def _mode(self):
+        """'light' або 'dark' — яка тема зараз видима (для «Система» береться системна)."""
+        return "light" if str(ctk.get_appearance_mode()).lower() == "light" else "dark"
+
+    def _build_background_section(self, card):
+        self.bg_title = ctk.CTkLabel(card, text="", font=ui_font(13, "bold"))
+        self.bg_title.pack(anchor="w", padx=22, pady=(10, 0))
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=22, pady=(6, 2))
+        self.bg_in = ctk.CTkEntry(row, width=100, placeholder_text="#RRGGBB")
+        self.bg_in.pack(side="left")
+        self.bg_in.bind("<Return>", lambda e: self._apply_bg_hex())
+        self.bg_pick_btn = ctk.CTkButton(row, text="Палітра…", width=90, command=self._pick_bg)
+        self.bg_pick_btn.pack(side="left", padx=8)
+        self.bg_reset_btn = ctk.CTkButton(row, text="Скинути", width=80, command=self._reset_bg)
+        self.bg_reset_btn.pack(side="left")
+        self.bg_hint = ctk.CTkLabel(card, text="Фон змінюється окремо від кольору акценту: картки й рамки підбираються автоматично.",
+                                    font=ui_font(11), wraplength=380, justify="left", anchor="w", text_color=_pair("muted"))
+        self.bg_hint.pack(anchor="w", padx=22, pady=(2, 0))
+        self._refresh_bg_section()
+
+    def _refresh_bg_section(self):
+        mode = self._mode()
+        self.bg_title.configure(text=f"Колір фону (тема «{'День' if mode == 'light' else 'Ніч'}»)")
+        value = self._backgrounds.get(mode) or (LIGHT if mode == "light" else DARK)["bg"]
+        self.bg_in.delete(0, "end")
+        self.bg_in.insert(0, value)
+
+    def _set_bg(self, value):
+        mode = self._mode()
+        self._backgrounds[mode] = value or ""
+        self._on_background(mode, value or None)
+        self._refresh_bg_section()
+        self.restyle()
+
+    def _apply_bg_hex(self):
+        value = normalize_hex(self.bg_in.get())
+        if not value:
+            self.err.configure(text="Введіть колір у форматі #RRGGBB, наприклад #FFF1E6")
+            return
+        self.err.configure(text="")
+        self._set_bg(value)
+
+    def _pick_bg(self):
+        _rgb, chosen = colorchooser.askcolor(color=self.bg_in.get(), parent=self, title="Колір фону")
+        if chosen:
+            self.bg_in.delete(0, "end")
+            self.bg_in.insert(0, chosen)
+            self._apply_bg_hex()
+
+    def _reset_bg(self):
+        self.err.configure(text="")
+        self._set_bg(None)
+
     def restyle(self):
         """Підлаштовує кольори самого вікна під поточний акцент."""
         accent = get_accent()
         hover = accent_pair("Custom", accent)[1]
         restyle(self, accent, hover)
-        for btn in (self.pick_btn, self.done_btn):
+        buttons = [self.pick_btn, self.done_btn]
+        if self._on_background:
+            buttons += [self.bg_pick_btn, self.bg_reset_btn]
+        for btn in buttons:
             btn.configure(fg_color=accent, hover_color=hover)
         self.banner.redraw()
 
@@ -128,6 +190,8 @@ class AppearanceDialog(ctk.CTkToplevel):
 
     def _theme_changed(self, label):
         self._on_theme(LABEL_TO_THEME[label])
+        if self._on_background:
+            self._refresh_bg_section()
         self.restyle()
         for delay in (50, 250, 700):         # CTk перемальовує заголовок вікна із затримкою
             self.after(delay, self._bring_front)

@@ -7,10 +7,10 @@ from core_mikrotik import MikroTikManager, build_backup_name
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
-from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, set_accent
+from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, set_accent
 from nav_tabs import NavTabs
 from appearance import AppearanceDialog
-from ui_apply import restyle
+from ui_apply import recolor, restyle
 from stat_cards import StatRow
 from chart_panel import ChartPanel
 from fw_analytics import (build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
@@ -64,6 +64,11 @@ class FullMikroTikApp(ctk.CTk):
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
         self.settings = load_settings()
+        if self.settings.get("ui_style") != 2:                 # перехід на оранжевий стиль: один раз ставимо оранжевий акцент
+            self.settings["accent"], self.settings["ui_style"] = "Orange", 2
+            save_settings(self.settings)
+        apply_background("dark", self.settings.get("bg_dark") or None)       # власні кольори фону — до створення віджетів
+        apply_background("light", self.settings.get("bg_light") or None)
         self._restore_window()
         self.size_memory = lp.SizeMemory(self.settings["dialog_sizes"], self._save_settings)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -93,7 +98,7 @@ class FullMikroTikApp(ctk.CTk):
         self.inet_file = None
         self._inet_saved = 0.0
         self._inet_gen = 0                                  # номер поточного циклу перевірки (старі цикли самі зупиняються)
-        self.accent_color = VIOLET
+        self.accent_color = accent_pair("Orange")[0]
         # історія вимірювань: (час, cpu, rx, tx); 180 точок ≈ 6 хв при кроці 2 с
         self.samples = deque(maxlen=180)
         self._build_top_bar()
@@ -311,7 +316,7 @@ class FullMikroTikApp(ctk.CTk):
         fw_right.pack(side="right", fill="y", padx=(6, 5), pady=2)
         fw_right.pack_propagate(False)
         self.fw_right = fw_right        # порожнє місце: поверх нього лежить панель «Блокування» (до самого низу вікна)
-        self.fw_block_panel = ctk.CTkFrame(self, corner_radius=14)
+        self.fw_block_panel = ctk.CTkFrame(self, corner_radius=14, fg_color=_pair("surface"))
         self.fw_block_panel.pack_propagate(False)             # розмір панелі задаємо ми, а не її вміст
         ctk.CTkLabel(self.fw_block_panel, text="Блокування", font=ui_font(13, "bold"), anchor="w").pack(side="top", fill="x", padx=12, pady=(8, 0))
         self.fw_blocking_box = ctk.CTkTextbox(self.fw_block_panel, font=ui_font(11), wrap="word", state="disabled")
@@ -698,7 +703,18 @@ class FullMikroTikApp(ctk.CTk):
             except Exception:
                 pass
         self._look_dlg = AppearanceDialog(self, self.settings["theme"], self.settings["accent"],
-                                          self.settings["custom_accent"], self.change_theme, self.change_accent)
+                                          self.settings["custom_accent"], self.change_theme, self.change_accent,
+                                          {"dark": self.settings.get("bg_dark", ""), "light": self.settings.get("bg_light", "")},
+                                          self.change_background)
+
+    def change_background(self, mode, color):
+        """Колір фону для теми mode ('dark'/'light'): None — повернути стандартний. Застосовується до всіх вікон одразу."""
+        mapping = apply_background(mode, color)
+        self.settings["bg_dark" if mode == "dark" else "bg_light"] = color or ""
+        save_settings(self.settings)
+        recolor(self, mapping)
+        self._apply_modern_theme()
+        self._refresh_visuals()
 
     def change_theme(self, mode):
         ctk.set_appearance_mode(mode.lower())
@@ -1121,7 +1137,7 @@ class FullMikroTikApp(ctk.CTk):
     def _mark_line(box, line):
         """Підсвічує один рядок таблиці (line=0 — зняти підсвітку)."""
         t = box._textbox
-        t.tag_config("sel_row", background="#3A3F5C" if ctk.get_appearance_mode() == "Dark" else "#D9D4F7")
+        t.tag_config("sel_row", background="#4A3A2E" if ctk.get_appearance_mode() == "Dark" else "#FFD9BF")
         t.tag_remove("sel_row", "1.0", "end")
         if line:
             t.tag_add("sel_row", f"{line}.0", f"{line}.end+1c")

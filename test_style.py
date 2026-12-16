@@ -1,0 +1,59 @@
+import copy
+
+import pytest
+
+import ui_theme as ut
+from settings import _clean
+from ui_apply import _map_color
+
+
+@pytest.fixture(autouse=True)
+def restore_palettes():
+    ut.apply_background("dark", None)                  # незалежно від збережених налаштувань на цьому комп'ютері
+    ut.apply_background("light", None)
+    saved = copy.deepcopy((ut.DARK, ut.LIGHT))
+    yield
+    ut.DARK.update(saved[0])
+    ut.LIGHT.update(saved[1])
+
+
+def test_default_look_is_orange():
+    assert "Orange" in ut.ACCENT_PRESETS and list(ut.ACCENT_PRESETS)[0] == "Orange"
+    assert _clean({})["accent"] == "Orange" and _clean({})["ui_style"] == 1       # старий файл без ключа = стиль 1
+    assert _clean({"ui_style": 2})["ui_style"] == 2
+
+
+def test_palettes_have_same_keys():
+    assert set(ut.DARK) == set(ut.LIGHT) == set(ut.BASE_PALETTES["dark"])
+
+
+@pytest.mark.parametrize("bg,dark", [("#E8F0FF", False), ("#1B2430", True), ("#000000", True), ("#FFFFFF", False)])
+def test_derive_palette_is_complete_and_valid(bg, dark):
+    pal = ut.derive_palette(bg, dark)
+    assert set(pal) == set(ut.DARK) and all(ut.is_valid_hex(v) for v in pal.values())
+    assert pal["bg"] == bg
+    # текст контрастний до фону
+    assert (ut.luminance(pal["text"]) > ut.luminance(pal["bg"])) == dark
+
+
+def test_apply_background_changes_and_resets_in_place():
+    old_bg = ut.LIGHT["bg"]
+    mapping = ut.apply_background("light", "#E8F0FF")
+    assert ut.LIGHT["bg"] == "#E8F0FF" and mapping[old_bg.upper()] == "#E8F0FF"
+    assert ut.DARK == ut.BASE_PALETTES["dark"], (ut.DARK, ut.BASE_PALETTES["dark"])
+    back = ut.apply_background("light", None)
+    assert ut.LIGHT == ut.BASE_PALETTES["light"] and back["#E8F0FF"] == old_bg
+    assert ut.apply_background("light", "не колір") == {}                         # некоректний колір = стандартна палітра
+
+
+def test_settings_background_validated():
+    s = _clean({"bg_dark": "#1b2430", "bg_light": "red"})
+    assert s["bg_dark"] == "#1B2430" and s["bg_light"] == ""
+
+
+def test_map_color_handles_strings_and_pairs():
+    mapping = {"#FFFFFF": "#EEEEEE"}
+    assert _map_color("#ffffff", mapping) == "#EEEEEE"
+    assert _map_color(("#FFFFFF", "#000000"), mapping) == ("#EEEEEE", "#000000")
+    assert _map_color(("#111111", "#000000"), mapping) is None
+    assert _map_color("transparent", mapping) is None and _map_color(None, mapping) is None

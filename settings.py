@@ -17,9 +17,12 @@ DEFAULTS = {
     "use_ssl": False,
     "winbox_path": "",                 # де лежить winbox.exe (знаходимо автоматично або питаємо один раз)
     "theme": "Dark",
-    "accent": "Violet",
+    "accent": "Orange",
     "wan_names": "WAN, ether1, pppoe-out1",
     "custom_accent": "#8E44AD",
+    "bg_dark": "",                     # власний колір фону для теми «Ніч» (порожньо = стандартний)
+    "bg_light": "",                    # те саме для теми «День»
+    "ui_style": 2,                     # 2 = оранжевий стиль; у старих файлах немає -> 1
     "log_height": lp.LOG_DEFAULT,      # висота нижньої панелі логів, px
     "table_font": lp.FONT_DEFAULT,     # розмір шрифту таблиць і логів
     "window": "",                      # останні розмір і позиція вікна ('1280x760+10+20')
@@ -28,7 +31,7 @@ DEFAULTS = {
 }
 
 THEMES = ("Dark", "Light", "System")
-ACCENTS = ("Violet", "Blue", "Teal", "Green", "MikroTik Orange", "Pink", "Custom")
+ACCENTS = ("Orange", "Violet", "Blue", "Teal", "Green", "MikroTik Orange", "Pink", "Custom")
 
 
 def _clean(raw):
@@ -47,6 +50,13 @@ def _clean(raw):
     wb = raw.get("winbox_path")
     if isinstance(wb, str):
         result["winbox_path"] = wb.strip()
+    for key in ("bg_dark", "bg_light"):
+        value = raw.get(key)
+        if isinstance(value, str) and len(value.strip()) == 7 and value.strip()[0] == "#" \
+                and all(c in "0123456789abcdefABCDEF" for c in value.strip()[1:]):
+            result[key] = value.strip().upper()
+    style = raw.get("ui_style")
+    result["ui_style"] = style if isinstance(style, int) and not isinstance(style, bool) else 1
     if raw.get("theme") in THEMES:
         result["theme"] = raw["theme"]
     custom = raw.get("custom_accent")
