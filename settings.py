@@ -17,12 +17,12 @@ DEFAULTS = {
     "use_ssl": False,
     "winbox_path": "",                 # де лежить winbox.exe (знаходимо автоматично або питаємо один раз)
     "theme": "Dark",
-    "accent": "Orange",
+    "accent": "Green",
     "wan_names": "WAN, ether1, pppoe-out1",
     "custom_accent": "#8E44AD",
     "bg_dark": "",                     # власний колір фону для теми «Ніч» (порожньо = стандартний)
     "bg_light": "",                    # те саме для теми «День»
-    "ui_style": 2,                     # 2 = оранжевий стиль; у старих файлах немає -> 1
+    "ui_style": 3,                     # 3 = зелений «скляний» стиль; у старих файлах немає -> 1
     "log_height": lp.LOG_DEFAULT,      # висота нижньої панелі логів, px
     "table_font": lp.FONT_DEFAULT,     # розмір шрифту таблиць і логів
     "window": "",                      # останні розмір і позиція вікна ('1280x760+10+20')

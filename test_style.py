@@ -17,10 +17,14 @@ def restore_palettes():
     ut.LIGHT.update(saved[1])
 
 
-def test_default_look_is_orange():
-    assert "Orange" in ut.ACCENT_PRESETS and list(ut.ACCENT_PRESETS)[0] == "Orange"
-    assert _clean({})["accent"] == "Orange" and _clean({})["ui_style"] == 1       # старий файл без ключа = стиль 1
-    assert _clean({"ui_style": 2})["ui_style"] == 2
+def test_default_look_is_green():
+    assert "Orange" in ut.ACCENT_PRESETS and list(ut.ACCENT_PRESETS)[0] == "Green"
+    assert _clean({})["accent"] == "Green" and _clean({})["ui_style"] == 1        # старий файл без ключа = стиль 1
+    assert _clean({"ui_style": 3})["ui_style"] == 3
+
+
+def test_on_color_picks_readable_text():
+    assert ut.on_color("#2BDC95") != "#FFFFFF" and ut.on_color("#0B3D2A") == "#FFFFFF"
 
 
 def test_palettes_have_same_keys():

@@ -83,7 +83,7 @@ class MikroTikManager:
         self.api_port = 8728
         self.ssh_port = 22
 
-    def connect_all(self, host, username, password, api_port=8728, ssh_port=22, use_ssl=False):
+    def connect_all(self, host, username, password, api_port=8729, ssh_port=22, use_ssl=False):
         try:
             username.encode('ascii')
             password.encode('ascii')

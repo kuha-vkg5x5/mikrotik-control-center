@@ -5,7 +5,7 @@ from functools import lru_cache
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
-from ui_theme import BAD, GOOD, format_count, get_accent, gradient_for, palette
+from ui_theme import BAD, GOOD, format_count, get_accent, glass_colors, gradient_for, palette
 from fonts import ui_font
 
 CARD_HEIGHT = 92          # при масштабі 100%
@@ -28,6 +28,27 @@ def card_image(w, h, c1, c2, bg, radius=RADIUS):
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, H - 1], radius=radius * ss, fill=255)
     out = Image.new("RGB", (W, H), bg)
     out.paste(base.convert("RGB"), (0, 0), mask)
+    return out.resize((w, h), Image.LANCZOS)
+
+
+@lru_cache(maxsize=96)
+def glass_image(w, h, left, right, border, bg, radius=RADIUS):
+    """«Скляна» картка: градієнт у відтінку кольору, тонка світла рамка, м'які кола-відблиски, згладжені кути."""
+    ss = 2
+    W, H = w * ss, h * ss
+    ramp = Image.linear_gradient("L").rotate(90).resize((W, H)).transpose(Image.FLIP_LEFT_RIGHT)
+    base = Image.composite(Image.new("RGB", (W, H), right), Image.new("RGB", (W, H), left), ramp).convert("RGBA")
+    deco = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(deco)
+    r, g, b = (int(border[i:i + 2], 16) for i in (1, 3, 5))
+    d.ellipse([W - H * 1.2, -H * 0.5, W + H * 0.1, H * 0.8], fill=(r, g, b, 40))
+    d.ellipse([W - H * 0.8, H * 0.2, W + H * 0.6, H * 1.5], fill=(r, g, b, 26))
+    base = Image.alpha_composite(base, deco)
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, H - 1], radius=radius * ss, fill=255)
+    out = Image.new("RGB", (W, H), bg)
+    out.paste(base.convert("RGB"), (0, 0), mask)
+    ImageDraw.Draw(out).rounded_rectangle([1, 1, W - 2, H - 2], radius=radius * ss, outline=border, width=2 * ss // 2 + 1)
     return out.resize((w, h), Image.LANCZOS)
 
 
@@ -62,7 +83,7 @@ class StatCard(tk.Canvas):
     # ---- вигляд
     def _colors(self):
         base = get_accent() if self.color == "accent" else self.color
-        return gradient_for(base)
+        return glass_colors(base, ctk.get_appearance_mode())
 
     def redraw(self):
         w, h = self.winfo_width(), self.winfo_height()
@@ -70,8 +91,8 @@ class StatCard(tk.Canvas):
             return
         bg = palette(ctk.get_appearance_mode())["surface"]
         self.configure(bg=bg)
-        c1, c2 = self._colors()
-        self._photo = ImageTk.PhotoImage(card_image(w, h, c1, c2, bg, int(RADIUS * self._scale)))
+        left, right, border, _number = self._colors()
+        self._photo = ImageTk.PhotoImage(glass_image(w, h, left, right, border, bg, int(RADIUS * self._scale)))
         self.delete("bg")
         self.create_image(0, 0, image=self._photo, anchor="nw", tags="bg")
         self.tag_lower("bg")
@@ -83,11 +104,13 @@ class StatCard(tk.Canvas):
         if w < 40:
             return
         s = self._scale
-        vid = self.create_text(18 * s, 14 * s, text=self._text, anchor="nw", fill="#FFFFFF",
+        pal = palette(ctk.get_appearance_mode())
+        number = self._colors()[3]
+        vid = self.create_text(18 * s, 14 * s, text=self._text, anchor="nw", fill=number,
                                font=ui_font(21, "bold"), tags="txt")
         x2 = self.bbox(vid)[2]
         if self.unit:
-            uid = self.create_text(x2 + 5 * s, 25 * s, text=self.unit, anchor="nw", fill="#EDEBFF",
+            uid = self.create_text(x2 + 5 * s, 25 * s, text=self.unit, anchor="nw", fill=pal["muted"],
                                    font=ui_font(10), tags="txt")
             x2 = self.bbox(uid)[2]
         if self._delta:
@@ -98,7 +121,7 @@ class StatCard(tk.Canvas):
             pill = self.create_rectangle(x1 - 7 * s, y1 - 2 * s, x3 + 7 * s, y3 + 2 * s, fill="#FFFFFF", outline="",
                                          tags="txt")
             self.tag_lower(pill, tid)
-        self.create_text(18 * s, h - 14 * s, text=self.title, anchor="sw", fill="#F4F2FF",
+        self.create_text(18 * s, h - 14 * s, text=self.title, anchor="sw", fill=pal["text"],
                          font=ui_font(10), tags="txt")
 
     def apply_palette(self, mode=None):

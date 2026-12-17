@@ -7,10 +7,10 @@ from core_mikrotik import MikroTikManager, build_backup_name
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
-from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, set_accent
+from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, get_accent, palette, set_accent
 from nav_tabs import NavTabs
 from appearance import AppearanceDialog
-from ui_apply import recolor, restyle
+from ui_apply import install_button_contrast, recolor, restyle
 from stat_cards import StatRow
 from chart_panel import ChartPanel
 from fw_analytics import (build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
@@ -58,14 +58,18 @@ PROFILE_MANAGE = "⚙ Керувати збереженими…"
 FW_PERIODS = {"Від скидання": None, "1 год": 3600, "24 год": 86400, "7 днів": 604800}
 
 
+install_button_contrast()          # текст кнопок сам стає темним на світлій заливці й світлим на темній
+
+
 class FullMikroTikApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         set_window_icon(self)
         self.title("MikroTik Control Center v4 (Live Graphs)")
         self.settings = load_settings()
-        if self.settings.get("ui_style") != 2:                 # перехід на оранжевий стиль: один раз ставимо оранжевий акцент
-            self.settings["accent"], self.settings["ui_style"] = "Orange", 2
+        if self.settings.get("ui_style") != 3:                 # перехід на зелений стиль: один раз ставимо зелений акцент і стандартний фон
+            self.settings["accent"], self.settings["ui_style"] = "Green", 3
+            self.settings["bg_dark"] = self.settings["bg_light"] = ""
             save_settings(self.settings)
         apply_background("dark", self.settings.get("bg_dark") or None)       # власні кольори фону — до створення віджетів
         apply_background("light", self.settings.get("bg_light") or None)
@@ -106,13 +110,17 @@ class FullMikroTikApp(ctk.CTk):
         self._build_log_area()      # першою, щоб панель логів завжди мала своє місце внизу, а вкладки займали решту
         self._build_tabs()
         self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.win_btn, self.dev_ping_btn,
-                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.dev_reboot_btn, self.winbox_btn, self.tun_ping_btn, self.tun_ping_all_btn]
+                                self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.dev_reboot_btn, self.winbox_btn, self.auth_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._apply_modern_theme()
         round_widgets(self)
         self.change_accent(self.settings["accent"])
         self._apply_fonts()
         self._refresh_profiles()
         self._autofill_last()
+        self._login_mode = False
+        self._main_geo = None
+        self.bind("<Escape>", lambda e: self._close_login_card() if self._login_mode else None)
+        self.after(500, lambda: self._set_login_mode(True))     # картка входу з'являється поверх розмитого основного вікна
 
     def _build_top_bar(self):
         top = self.top_frame = ctk.CTkFrame(self, corner_radius=10)
@@ -144,9 +152,102 @@ class FullMikroTikApp(ctk.CTk):
         self.win_btn.pack(side="right", padx=4)
         self.winbox_btn = ctk.CTkButton(top, text="WinBox", width=90, command=self.open_winbox)
         self.winbox_btn.pack(side="right", padx=4)
+        self.auth_btn = ctk.CTkButton(top, text="Авторизація", width=110, command=self._open_login_card)
+        self.card_close = ctk.CTkButton(top, text="✕", width=34, fg_color=("#9AA8A0", "#2A3B33"), hover_color=("#7F8F86", "#3A5246"),
+                                        command=self._close_login_card)
+        self.conn_lbl = ctk.CTkLabel(top, text="", font=ui_font(13, "bold"))
+        self._login_widgets = [(self.host_in, dict(side="left", padx=5, pady=8)), (self.user_in, dict(side="left", padx=5)),
+                               (self.pass_in, dict(side="left", padx=5)), (self.port_in, dict(side="left", padx=(5, 2))),
+                               (self.ssl_chk, dict(side="left", padx=(2, 4))), (self.conn_btn, dict(side="left", padx=8)),
+                               (self.remember_chk, dict(side="left", padx=(2, 6))), (self.profile_menu, dict(side="left", padx=4))]
+
+    def _open_login_card(self):
+        """Повторна авторизація: знову показує картку входу поверх розмитого вікна."""
+        self._show_login_fields(True)
+        self._set_login_mode(True)
+
+    def _close_login_card(self):
+        """Закриває картку входу без підключення — можна просто дивитися інтерфейс."""
+        self._show_login_fields(False, connected=self.is_connected)
+        self._set_login_mode(False)
+
+    def _show_login_fields(self, show, connected=True):
+        """Перед підключенням у верхній панелі — поля входу; після підключення вони ховаються (лишаються Відключитись, WinBox, Вікна, Вигляд)."""
+        for widget, _opts in self._login_widgets:
+            widget.pack_forget()
+        self.conn_lbl.pack_forget()
+        if show:
+            for widget, opts in self._login_widgets:
+                widget.pack(**opts)
+        else:
+            if connected:
+                self.conn_lbl.configure(text="● " + self.host_in.get().strip())
+                self.conn_lbl.pack(side="left", padx=(14, 4), pady=8)
+                self.conn_btn.pack(side="left", padx=8)
+            else:
+                self.conn_lbl.configure(text="○ Не підключено")
+                self.conn_lbl.pack(side="left", padx=(14, 4), pady=8)
+
+    def _set_login_mode(self, on):
+        """Вікно входу: поверх основного вікна — картка підключення, а все за нею розмите й затемнене."""
+        if on == self._login_mode:
+            return
+        self._login_mode = on
+        top = self.top_frame
+        if on:
+            top.pack_forget()
+            self.update_idletasks()
+            self._login_overlay = overlay = tk.Canvas(self, highlightthickness=0, bd=0, cursor="arrow")
+            overlay.place(x=0, y=0, relwidth=1, relheight=1)
+            self._blur_source = self._grab_blurred()
+            overlay.bind("<Configure>", lambda e: self._paint_overlay())
+            self._paint_overlay()
+            self.auth_btn.pack_forget()
+            self.card_close.pack(side="right", padx=(0, 6), before=self.look_btn)
+            top.configure(corner_radius=18, border_width=2, border_color=get_accent())
+            top.place(relx=0.5, rely=0.42, anchor="center")
+            top.lift()
+        else:
+            overlay = getattr(self, "_login_overlay", None)
+            top.place_forget()
+            if overlay is not None:
+                overlay.destroy()
+                self._login_overlay = None
+            top.configure(corner_radius=10, border_width=0)
+            self.card_close.pack_forget()
+            self.auth_btn.pack(side="right", padx=4, after=self.winbox_btn)
+            top.pack(fill="x", padx=15, pady=8, before=self.info_bar)
+            self.after(60, self._sync_block_panel)
+
+    def _grab_blurred(self):
+        """Знімок головного вікна, розмитий і затемнений (на випадок збою — просто темна заливка)."""
+        try:
+            from PIL import ImageFilter, ImageGrab
+            x, y, w, h = self.winfo_rootx(), self.winfo_rooty(), self.winfo_width(), self.winfo_height()
+            shot = ImageGrab.grab(bbox=(x, y, x + w, y + h)).convert("RGB")
+            small = shot.resize((max(1, w // 3), max(1, h // 3)))
+            return small.filter(ImageFilter.GaussianBlur(5))
+        except Exception:
+            return None
+
+    def _paint_overlay(self):
+        overlay = getattr(self, "_login_overlay", None)
+        if overlay is None:
+            return
+        w, h = max(1, overlay.winfo_width()), max(1, overlay.winfo_height())
+        pal = palette(ctk.get_appearance_mode())
+        overlay.delete("all")
+        overlay.configure(bg=pal["bg"])
+        src = getattr(self, "_blur_source", None)
+        if src is not None:
+            from PIL import Image, ImageTk
+            shade = Image.new("RGB", src.size, pal["bg"])
+            img = Image.blend(src, shade, 0.45).resize((w, h), Image.BILINEAR)
+            self._overlay_photo = ImageTk.PhotoImage(img)
+            overlay.create_image(0, 0, image=self._overlay_photo, anchor="nw")
 
     def _build_info_bar(self):
-        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar = self.info_bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=15, pady=(0, 2))
         self.info_lbl = ctk.CTkLabel(bar, text=NO_ROUTER_TEXT, font=ui_font(12), anchor="w")
         self.info_lbl.pack(side="left", padx=5)
@@ -570,6 +671,13 @@ class FullMikroTikApp(ctk.CTk):
 
     def _on_close(self):
         try:
+            if self._login_mode and self._main_geo:          # у вікні входу не затираємо збережений розмір головного вікна
+                self.settings["maximized"] = self._main_geo[0]
+                self.settings["window"] = lp.valid_window(self._main_geo[1]) or self.settings.get("window")
+                self._save_settings()
+                self._save_usage()
+                self.destroy()
+                return
             self.settings["maximized"] = self._is_maximized()
             if not self.settings["maximized"]:
                 self.update_idletasks()
@@ -862,6 +970,8 @@ class FullMikroTikApp(ctk.CTk):
             self.mt.close()
             self.is_connected = False
             self.conn_btn.configure(text="Підключитись", fg_color=self.accent_color)
+            self._show_login_fields(True)
+            self._set_login_mode(True)
             self.iface_menu.configure(values=["Спочатку підключіться"])
             self.iface_menu.set("Спочатку підключіться")
             self.info_lbl.configure(text=NO_ROUTER_TEXT)
@@ -890,7 +1000,7 @@ class FullMikroTikApp(ctk.CTk):
             self.settings["username"] = self.user_in.get().strip()
             self.settings["api_port"], self.settings["use_ssl"] = port, use_ssl
             save_settings(self.settings)
-            self.after(0, lambda: self.conn_btn.configure(text="Відключитись", fg_color="#D9534F"))
+            self.after(0, lambda: (self.conn_btn.configure(text="Відключитись", fg_color="#D9534F"), self._show_login_fields(False), self._set_login_mode(False)))
             if ifaces:
                 self.after(0, lambda: (self.iface_menu.configure(values=ifaces), self.iface_menu.set(ifaces[0])))
             self.log(f"Підключено до {self.host_in.get()}. Знайдено інтерфейсів: {len(ifaces)}")

@@ -4,8 +4,8 @@ import tkinter as tk
 import customtkinter as ctk
 from PIL import ImageTk
 
-from stat_cards import RADIUS, card_image
-from ui_theme import get_accent, gradient_for, palette
+from stat_cards import RADIUS, glass_image
+from ui_theme import get_accent, glass_colors, on_color, palette
 from fonts import ui_font
 
 
@@ -26,21 +26,23 @@ class GradientBanner(tk.Canvas):
         if w < 60 or h < 30:
             return
         s = self._scale
-        bg = palette(ctk.get_appearance_mode())["surface"]
+        mode = ctk.get_appearance_mode()
+        pal = palette(mode)
+        bg = pal["surface"]
         self.configure(bg=bg)
         base = get_accent() if self.color == "accent" else self.color
-        c1, c2 = gradient_for(base)
-        self._photo = ImageTk.PhotoImage(card_image(w, h, c1, c2, bg, int(RADIUS * s)))
+        left, right, border, _number = glass_colors(base, mode)
+        self._photo = ImageTk.PhotoImage(glass_image(w, h, left, right, border, bg, int(RADIUS * s)))
         self.delete("all")
         self.create_image(0, 0, image=self._photo, anchor="nw")
         r = 21 * s
         cx, cy = 22 * s + r, h / 2
-        self.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#FFFFFF", outline="")
-        self.create_text(cx, cy - 1 * s, text=self.symbol, fill=c1, font=ui_font(18, "bold"))
+        self.create_oval(cx - r - 4 * s, cy - r - 4 * s, cx + r + 4 * s, cy + r + 4 * s, fill=border, outline="", stipple="gray50")
+        self.create_oval(cx - r, cy - r, cx + r, cy + r, fill=base, outline="")
+        self.create_text(cx, cy - 1 * s, text=self.symbol, fill=on_color(base), font=ui_font(18, "bold"))
         tx = cx + r + 14 * s
         if self.subtitle:
-            self.create_text(tx, h / 2 - 11 * s, text=self.title_text, anchor="w", fill="#FFFFFF",
-                             font=ui_font(15, "bold"))
-            self.create_text(tx, h / 2 + 12 * s, text=self.subtitle, anchor="w", fill="#F1EFFF", font=ui_font(10))
+            self.create_text(tx, h / 2 - 11 * s, text=self.title_text, anchor="w", fill=pal["text"], font=ui_font(15, "bold"))
+            self.create_text(tx, h / 2 + 12 * s, text=self.subtitle, anchor="w", fill=pal["muted"], font=ui_font(10))
         else:
-            self.create_text(tx, h / 2, text=self.title_text, anchor="w", fill="#FFFFFF", font=ui_font(15, "bold"))
+            self.create_text(tx, h / 2, text=self.title_text, anchor="w", fill=pal["text"], font=ui_font(15, "bold"))

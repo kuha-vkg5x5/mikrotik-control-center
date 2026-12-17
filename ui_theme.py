@@ -6,24 +6,24 @@ import colorsys
 
 # Основні кольори. «surface» — картки, «bg» — фон вікна. Дві теми: ніч (DARK) і день (LIGHT).
 DARK = {
-    "bg": "#151517",
-    "surface": "#1F1F23",
-    "surface2": "#2A2A2F",
-    "border": "#3A3A41",
-    "text": "#F3F2F0",
-    "muted": "#9C9AA3",
-    "chart_bg": "#1F1F23",
-    "grid": "#2F2F36",
+    "bg": "#06110C",
+    "surface": "#0E1D16",
+    "surface2": "#15291F",
+    "border": "#21402F",
+    "text": "#E9F7EF",
+    "muted": "#88A897",
+    "chart_bg": "#0E1D16",
+    "grid": "#18322A",
 }
 LIGHT = {
-    "bg": "#FFF1E6",
+    "bg": "#E5F5EB",
     "surface": "#FFFFFF",
-    "surface2": "#FFEADB",
-    "border": "#F6D9C4",
-    "text": "#2D2622",
-    "muted": "#9A8576",
+    "surface2": "#DCEFE4",
+    "border": "#BDDFCC",
+    "text": "#0F2A1D",
+    "muted": "#587A68",
     "chart_bg": "#FFFFFF",
-    "grid": "#F5E3D4",
+    "grid": "#D2EADB",
 }
 BASE_PALETTES = {"dark": dict(DARK), "light": dict(LIGHT)}      # заводські кольори (для «Скинути фон»)
 
@@ -36,11 +36,11 @@ CYAN = "#2EC4B6"
 
 # Готові акценти: назва -> основний колір. Колір «при наведенні» рахується автоматично.
 ACCENT_PRESETS = {
+    "Green": "#2BDC95",
     "Orange": "#F28C45",
     "Violet": VIOLET,
     "Blue": "#2F80ED",
     "Teal": "#14B8A6",
-    "Green": "#2FA572",
     "MikroTik Orange": "#F2711C",
     "Pink": "#E8478B",
 }
@@ -86,6 +86,22 @@ def shift_hue(color, degrees):
 def luminance(color):
     r, g, b = (c / 255 for c in hex_to_rgb(color))
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def on_color(background):
+    """Колір тексту на заливці: темний на світлому (яскраво-зелена кнопка), білий на темному."""
+    return "#04140C" if luminance(background) > 0.42 else "#FFFFFF"
+
+
+def glass_colors(color, mode):
+    """Кольори «скляної» картки навколо кольору color: (заливка зліва, заливка справа, рамка, колір цифри)."""
+    pal = palette(mode)
+    light = str(mode).lower() == "light"
+    left = mix(pal["surface"], color, 0.10 if not light else 0.12)
+    right = mix(pal["surface"], color, 0.24 if not light else 0.26)
+    border = mix(pal["surface"], color, 0.55)
+    number = darken(color, 0.38) if light else lighten(color, 0.06)
+    return left, right, border, number
 
 
 def gradient_for(color):
