@@ -121,6 +121,9 @@ def evaluate(pings, routes, traffic=None):
     if not ok and route and route["active"] and traffic and traffic.get("count", 0) > 0:
         via = "traffic"
     online = bool(via)
+    sent = sum(int(p.get("sent", 0) or 0) for p in pings.values())
+    got = sum(int(p.get("received", 0) or 0) for p in pings.values())
+    loss = round(100.0 * (1 - got / sent)) if sent else 0
     rtts = [p["avg_ms"] for p in ok.values() if p.get("avg_ms") is not None]
     if online:
         reason = ""
@@ -130,9 +133,23 @@ def evaluate(pings, routes, traffic=None):
         reason = "маршрут за замовчуванням неактивний (WAN не працює)"
     else:
         reason = "пакети до інтернету не проходять (ping без відповіді)"
-    return {"online": online, "via": via, "ping_ms": round(min(rtts), 1) if rtts else None,
+    return {"online": online, "via": via, "ping_ms": round(min(rtts), 1) if rtts else None, "loss": loss,
             "gateway": route["gateway"] if route else "", "route_active": bool(route and route["active"]),
             "reason": reason}
+
+
+SLOW_MS = 150          # пінг вище цього значення вважається просадкою
+
+
+def quality(status):
+    """Якість зв'язку для графіка: 2 — інтернет є, 1 — просадка (втрати пакетів або великий пінг), 0 — немає."""
+    if not status or not status.get("online"):
+        return 0
+    ping = status.get("ping_ms")
+    if status.get("via") == "ping" and ((status.get("loss") or 0) > 0 and (status.get("loss") or 0) < 100
+                                        or (ping is not None and ping >= SLOW_MS)):
+        return 1
+    return 2
 
 
 # ---------- історія перепадів ----------

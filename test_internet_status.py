@@ -155,3 +155,23 @@ def test_evaluate_uses_traffic_when_ping_blocked():
 def test_status_text_for_traffic_mode():
     main, _ = inet.status_lines({"online": True, "via": "traffic", "ping_ms": None, "reason": ""}, {"events": []}, 1)
     assert "за трафіком" in main
+
+
+def test_quality_levels_for_chart():
+    base = {"online": True, "via": "ping", "ping_ms": 20.0, "loss": 0}
+    assert inet.quality(base) == 2
+    assert inet.quality({**base, "loss": 50}) == 1
+    assert inet.quality({**base, "ping_ms": 400.0}) == 1
+    assert inet.quality({**base, "via": "traffic", "ping_ms": None}) == 2
+    assert inet.quality({"online": False}) == 0 and inet.quality(None) == 0
+
+
+def test_evaluate_reports_loss():
+    ok = {"8.8.8.8": {"sent": 2, "received": 1, "avg_ms": 30.0}}
+    assert inet.evaluate(ok, [])["loss"] == 50
+
+
+def test_chart_points_maps_levels():
+    from internet_view import chart_points
+    pts = chart_points([(0, 2), (50, 1), (100, 0)], 0, 100, 200, 10, 50)
+    assert pts == [(0.0, 10, 2), (100.0, 30.0, 1), (200.0, 50, 0)]

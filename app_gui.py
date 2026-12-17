@@ -8,6 +8,7 @@ from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
 from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, get_accent, palette, set_accent
+from flow_layout import FlowLayout, make_flow
 from nav_tabs import NavTabs
 from appearance import AppearanceDialog
 from ui_apply import install_button_contrast, recolor, restyle
@@ -91,6 +92,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_now = None
         self._tunnel_prev = None
         self.inet_state = {"last_ok": None, "events": []}   # історія перепадів інтернету
+        self.inet_samples = deque(maxlen=720)               # (час, якість 0/1/2) для графіка наявності інтернету, ~2 год
         self.inet_router = None
         self.usage = {"ifaces": {}}        # споживання трафіку: історія й лічильники по інтерфейсах
         self.usage_file = self.usage_router = None
@@ -105,10 +107,13 @@ class FullMikroTikApp(ctk.CTk):
         self.accent_color = accent_pair("Orange")[0]
         # історія вимірювань: (час, cpu, rx, tx); 180 точок ≈ 6 хв при кроці 2 с
         self.samples = deque(maxlen=180)
+        self._flow_frames = []
         self._build_top_bar()
         self._build_info_bar()
         self._build_log_area()      # першою, щоб панель логів завжди мала своє місце внизу, а вкладки займали решту
         self._build_tabs()
+        for frame in self._flow_frames:
+            make_flow(frame)             # панелі кнопок переносяться на новий рядок у вузькому вікні
         self.styled_buttons += [self.info_btn, self.look_btn, self.inet_panel.open_btn, self.inet_panel.refresh_btn, self.win_btn, self.dev_ping_btn,
                                 self.dev_ping_all_btn, self.dev_reconnect_btn, self.dev_wol_btn, self.dev_reboot_btn, self.winbox_btn, self.auth_btn, self.tun_ping_btn, self.tun_ping_all_btn]
         self._apply_modern_theme()
@@ -156,39 +161,54 @@ class FullMikroTikApp(ctk.CTk):
         self.card_close = ctk.CTkButton(top, text="✕", width=34, fg_color=("#9AA8A0", "#2A3B33"), hover_color=("#7F8F86", "#3A5246"),
                                         command=self._close_login_card)
         self.conn_lbl = ctk.CTkLabel(top, text="", font=ui_font(13, "bold"))
+        self._card_flow = FlowLayout(top, items=lambda: [])
         self._login_widgets = [(self.host_in, dict(side="left", padx=5, pady=8)), (self.user_in, dict(side="left", padx=5)),
                                (self.pass_in, dict(side="left", padx=5)), (self.port_in, dict(side="left", padx=(5, 2))),
                                (self.ssl_chk, dict(side="left", padx=(2, 4))), (self.conn_btn, dict(side="left", padx=8)),
                                (self.remember_chk, dict(side="left", padx=(2, 6))), (self.profile_menu, dict(side="left", padx=4))]
 
+    def _card_items(self):
+        left = [(w, True, o.get("padx", 0), o.get("pady", 0)) for w, o in self._login_widgets]
+        right = [(self.winbox_btn, False, 4, 0), (self.win_btn, False, 4, 0), (self.look_btn, False, 8, 0), (self.card_close, False, (0, 6), 0)]
+        return left + right[::-1][::-1]
+
     def _open_login_card(self):
         """Повторна авторизація: знову показує картку входу поверх розмитого вікна."""
-        self._show_login_fields(True)
         self._set_login_mode(True)
 
     def _close_login_card(self):
         """Закриває картку входу без підключення — можна просто дивитися інтерфейс."""
-        self._show_login_fields(False, connected=self.is_connected)
-        self._set_login_mode(False)
+        self._set_login_mode(False, connected=self.is_connected)
 
-    def _show_login_fields(self, show, connected=True):
-        """Перед підключенням у верхній панелі — поля входу; після підключення вони ховаються (лишаються Відключитись, WinBox, Вікна, Вигляд)."""
-        for widget, _opts in self._login_widgets:
+    def _pack_compact(self, connected):
+        """Звичайна верхня панель: статус і кнопки (без полів входу)."""
+        for widget in self.top_frame.winfo_children():
             widget.pack_forget()
-        self.conn_lbl.pack_forget()
-        if show:
-            for widget, opts in self._login_widgets:
-                widget.pack(**opts)
+            widget.place_forget()
+        self.look_btn.pack(side="right", padx=8)
+        self.win_btn.pack(side="right", padx=4)
+        self.winbox_btn.pack(side="right", padx=4)
+        self.auth_btn.pack(side="right", padx=4)
+        if connected:
+            self.conn_lbl.configure(text="● " + self.host_in.get().strip())
+            self.conn_lbl.pack(side="left", padx=(14, 4), pady=8)
+            self.conn_btn.pack(side="left", padx=8)
         else:
-            if connected:
-                self.conn_lbl.configure(text="● " + self.host_in.get().strip())
-                self.conn_lbl.pack(side="left", padx=(14, 4), pady=8)
-                self.conn_btn.pack(side="left", padx=8)
-            else:
-                self.conn_lbl.configure(text="○ Не підключено")
-                self.conn_lbl.pack(side="left", padx=(14, 4), pady=8)
+            self.conn_lbl.configure(text="○ Не підключено")
+            self.conn_lbl.pack(side="left", padx=(14, 4), pady=8)
 
-    def _set_login_mode(self, on):
+    def _fit_card(self, event=None):
+        """Ширина картки: у широкому вікні — в один рядок, у вузькому — переноситься на кілька рядків."""
+        if not self._login_mode:
+            return
+        total = sum(w.winfo_reqwidth() + 12 for w, *_ in self._card_flow_items()) + 30
+        ww = max(1, self.winfo_width())
+        self.top_frame.place_configure(relwidth=min(0.96, total / ww))
+
+    def _card_flow_items(self):
+        return self._card_items()
+
+    def _set_login_mode(self, on, connected=False):
         """Вікно входу: поверх основного вікна — картка підключення, а все за нею розмите й затемнене."""
         if on == self._login_mode:
             return
@@ -200,22 +220,26 @@ class FullMikroTikApp(ctk.CTk):
             self._login_overlay = overlay = tk.Canvas(self, highlightthickness=0, bd=0, cursor="arrow")
             overlay.place(x=0, y=0, relwidth=1, relheight=1)
             self._blur_source = self._grab_blurred()
-            overlay.bind("<Configure>", lambda e: self._paint_overlay())
+            overlay.bind("<Configure>", lambda e: (self._paint_overlay(), self._fit_card()))
             self._paint_overlay()
-            self.auth_btn.pack_forget()
-            self.card_close.pack(side="right", padx=(0, 6), before=self.look_btn)
+            for widget in top.pack_slaves():
+                widget.pack_forget()
+            self.conn_lbl.pack_forget()
             top.configure(corner_radius=18, border_width=2, border_color=get_accent())
+            self._card_flow.set_items(self._card_items())
+            self._card_flow.enable()
             top.place(relx=0.5, rely=0.42, anchor="center")
+            self._fit_card()
             top.lift()
         else:
             overlay = getattr(self, "_login_overlay", None)
             top.place_forget()
+            self._card_flow.disable()
             if overlay is not None:
                 overlay.destroy()
                 self._login_overlay = None
             top.configure(corner_radius=10, border_width=0)
-            self.card_close.pack_forget()
-            self.auth_btn.pack(side="right", padx=4, after=self.winbox_btn)
+            self._pack_compact(connected)
             top.pack(fill="x", padx=15, pady=8, before=self.info_bar)
             self.after(60, self._sync_block_panel)
 
@@ -246,6 +270,10 @@ class FullMikroTikApp(ctk.CTk):
             self._overlay_photo = ImageTk.PhotoImage(img)
             overlay.create_image(0, 0, image=self._overlay_photo, anchor="nw")
 
+    def _tabs_reordered(self, names):
+        self.settings["tab_order"] = names
+        self._schedule_save()
+
     def _build_info_bar(self):
         bar = self.info_bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=15, pady=(0, 2))
@@ -258,19 +286,23 @@ class FullMikroTikApp(ctk.CTk):
         self.tabs = NavTabs(self)
         self.tabs.pack(fill="both", expand=True, padx=15, pady=4)
         self.tabs.on_change = self._on_tab_changed
+        self.tabs.on_reorder = self._tabs_reordered
         self.tab_mon = self.tabs.add("Моніторинг", "Моніторинг", "monitor")
         self.tab_dev = self.tabs.add("Підключені пристрої", "Пристрої", "devices")
         self.tab_topo = self.tabs.add("Топологія", "Топологія", "topology")
         self.tab_vpn = self.tabs.add("VPN-тунелі", "VPN-тунелі", "vpn")
         self.tab_fw_mon = self.tabs.add("Моніторинг Firewall", "Firewall-монітор", "firewall")
         self.tab_bkp = self.tabs.add("Резервні копії", "Резервні копії", "backup")
+        self.tabs.apply_order(self.settings.get("tab_order", []))          # порядок вкладок, збережений користувачем
 
         mon_top = ctk.CTkFrame(self.tab_mon, fg_color="transparent")
+
+        self._flow_frames.append(mon_top)
         mon_top.pack(fill="x", pady=4)
         self.iface_menu = ctk.CTkOptionMenu(mon_top, values=["Спочатку підключіться"], width=190,
                                             command=self._iface_changed)
         self.iface_menu.pack(side="left", padx=5)
-        self.mon_btn = ctk.CTkButton(mon_top, text="Запустити графіки (2с)", width=180, command=self.toggle_monitoring)
+        self.mon_btn = ctk.CTkButton(mon_top, text="Запустити оновлення (2с)", width=180, command=self.toggle_monitoring)
         self.mon_btn.pack(side="left", padx=5)
         self.mon_view = ctk.CTkSegmentedButton(mon_top, values=["Швидкість і CPU", "Споживання трафіку"],
                                                command=self._show_mon_view)
@@ -288,16 +320,9 @@ class FullMikroTikApp(ctk.CTk):
         ])
         self.mon_cards.pack(fill="x", pady=(2, 4))
 
-        self.cpu_chart = ChartPanel(self.mon_live, "CPU", [
-            {"key": "cpu", "label": "CPU", "unit": "%", "color": ORANGE, "band": True}], fixed_max=100)
-        self.cpu_chart.pack(fill="x", padx=5, pady=(2, 0))
-        self.net_chart = ChartPanel(self.mon_live, "Трафік", [
-            {"key": "rx", "label": "RX", "unit": "Mbps", "color": "accent", "band": True},
-            {"key": "tx", "label": "TX", "unit": "Mbps", "color": CYAN, "band": False}])
-        self.net_chart.pack(fill="x", padx=5, pady=(0, 2))
-        self._redraw_charts()
         self._build_usage_page()
         dev_ctrl = ctk.CTkFrame(self.tab_dev, fg_color="transparent")
+        self._flow_frames.append(dev_ctrl)
         dev_ctrl.pack(fill="x", pady=5)
         self.dev_refresh_btn = ctk.CTkButton(dev_ctrl, text="Оновити список пристроїв", width=180, command=self.refresh_devices)
         self.dev_refresh_btn.pack(side="left", padx=5)
@@ -331,6 +356,8 @@ class FullMikroTikApp(ctk.CTk):
         self.dev_table_box.bind("<Double-Button-1>", lambda e: (self._dev_click(e), self.ping_selected_device()))
 
         topo_ctrl = ctk.CTkFrame(self.tab_topo, fg_color="transparent")
+
+        self._flow_frames.append(topo_ctrl)
         topo_ctrl.pack(fill="x", pady=5)
         self.topo_refresh_btn = ctk.CTkButton(topo_ctrl, text="Оновити зараз", width=120, command=self.refresh_topology_once)
         self.topo_refresh_btn.pack(side="left", padx=5)
@@ -342,6 +369,8 @@ class FullMikroTikApp(ctk.CTk):
         self.topology_view.pack(fill="both", expand=True)
 
         tun_ctrl = ctk.CTkFrame(self.tab_vpn, fg_color="transparent")
+
+        self._flow_frames.append(tun_ctrl)
         tun_ctrl.pack(fill="x", pady=5)
         self.tun_refresh_btn = ctk.CTkButton(tun_ctrl, text="Оновити зараз", width=120, command=self.refresh_tunnels_once)
         self.tun_refresh_btn.pack(side="left", padx=5)
@@ -370,6 +399,8 @@ class FullMikroTikApp(ctk.CTk):
         self._render_tunnels()
 
         fw_ctrl = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
+
+        self._flow_frames.append(fw_ctrl)
         fw_ctrl.pack(fill="x", pady=5)
         self.fw_table_menu = ctk.CTkOptionMenu(fw_ctrl, values=["filter", "nat", "mangle", "raw"], width=110)
         self.fw_table_menu.pack(side="left", padx=5)
@@ -380,6 +411,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_reset_btn = ctk.CTkButton(fw_ctrl, text="Скинути лічильники", width=140, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.run_fw_reset)
         self.fw_reset_btn.pack(side="right", padx=5)
         fw_ctrl2 = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
+        self._flow_frames.append(fw_ctrl2)
         fw_ctrl2.pack(fill="x", pady=(0, 4))
         self.fw_view = ctk.CTkSegmentedButton(fw_ctrl2, values=["Аналітика", "Історія", "Правила"], command=self._show_fw_view)
         self.fw_view.pack(side="left", padx=5)
@@ -424,7 +456,8 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_blocking_box.pack(side="top", fill="both", expand=True, padx=6, pady=6)
         self._blocking_lines, self._blocking_shown = [], None
         self._sync_job = None
-        self.bind("<Configure>", lambda e: self._schedule_block_sync() if e.widget is self else None, add="+")
+        self.bind("<Configure>", lambda e: (self._schedule_block_sync(), self._cap_log()) if e.widget is self else None, add="+")
+        self.minsize(620, 440)
         self._blocking_at = 0.0
         self._show_blocking()
         self.fw_chart = ChartPanel(fw_mid, "Блокування", [
@@ -445,6 +478,7 @@ class FullMikroTikApp(ctk.CTk):
 
         ctk.CTkLabel(self.tab_bkp, text="Створює .backup та .rsc на роутері, завантажує в папку backups (у даних програми) і видаляє з роутера.").pack(pady=15)
         name_row = ctk.CTkFrame(self.tab_bkp, fg_color="transparent")
+        self._flow_frames.append(name_row)
         name_row.pack(pady=6)
         self.bkp_name = ctk.CTkEntry(name_row, placeholder_text="Назва (для .backup і .rsc)", width=260)
         self.bkp_name.pack(side="left", padx=5)
@@ -459,6 +493,7 @@ class FullMikroTikApp(ctk.CTk):
     def _build_usage_page(self):
         self.mon_usage = ctk.CTkFrame(self.tab_mon, fg_color="transparent")      # показується кнопкою «Споживання трафіку»
         head = ctk.CTkFrame(self.mon_usage, fg_color="transparent")
+        self._flow_frames.append(head)
         head.pack(fill="x", pady=(2, 4))
         self.usage_period = ctk.CTkSegmentedButton(head, values=list(tu.PERIODS), command=lambda v: self._render_usage())
         self.usage_period.set("День")
@@ -473,6 +508,7 @@ class FullMikroTikApp(ctk.CTk):
         ])
         self.usage_cards.pack(fill="x", pady=(2, 4))
         row = ctk.CTkFrame(self.mon_usage, fg_color="transparent")
+        self._flow_frames.append(row)
         row.pack(fill="x", pady=(0, 2))
         ctk.CTkLabel(row, text="Обнулити лічильник:", font=ui_font(13), text_color=_pair("muted")).pack(side="left", padx=(8, 4))
         self.usage_reset_btns = []
@@ -699,6 +735,17 @@ class FullMikroTikApp(ctk.CTk):
             w, h = lp.PRESETS[name]
             self.geometry(lp.fit_geometry(w, h, self.winfo_x(), self.winfo_y(), sw, sh))
 
+    def _cap_log(self):
+        """У низькому вікні панель логів не займає більше п'ятої частини висоти, щоб вкладкам лишалось місце."""
+        try:
+            wanted = self.settings["log_height"]
+            cap = max(lp.LOG_MIN, int(self.winfo_height() * 0.2))
+            h = min(wanted, cap)
+            if abs(int(self.log_box.cget("height")) - h) > 1:
+                self.log_box.configure(height=h)
+        except Exception:
+            pass
+
     def set_log_height(self, h, save=True):
         h = lp.clamp_int(h, lp.LOG_MIN, lp.max_log_height(max(self.winfo_height(), 700)), lp.LOG_DEFAULT)
         self.settings["log_height"] = h
@@ -772,10 +819,7 @@ class FullMikroTikApp(ctk.CTk):
         self.log_grip.update_idletasks()
 
     def _redraw_charts(self):
-        snap = list(self.samples)
-        times = [x[0] for x in snap]
-        self.cpu_chart.update_data(times, {"cpu": [x[1] for x in snap]})
-        self.net_chart.update_data(times, {"rx": [x[2] for x in snap], "tx": [x[3] for x in snap]})
+        """Живі графіки CPU і трафіку прибрано: дані показують картки. Метод лишився, щоб не ламати виклики."""
 
     def _apply_modern_theme(self):
         """Фон вікна й верхня панель беруть кольори поточної теми (день/ніч)."""
@@ -792,7 +836,7 @@ class FullMikroTikApp(ctk.CTk):
         self.tabs.refresh()
         for row in self._stat_rows():
             row.apply_palette()
-        for chart in (self.cpu_chart, self.net_chart, self.fw_chart):
+        for chart in (self.fw_chart,):
             chart.set_accent()
         self._redraw_charts()
         self._render_fw_analytics()
@@ -967,10 +1011,10 @@ class FullMikroTikApp(ctk.CTk):
             self._usage_gen += 1
             self._save_usage()
             self.inet_panel.reset()
+            self.inet_samples.clear()
             self.mt.close()
             self.is_connected = False
             self.conn_btn.configure(text="Підключитись", fg_color=self.accent_color)
-            self._show_login_fields(True)
             self._set_login_mode(True)
             self.iface_menu.configure(values=["Спочатку підключіться"])
             self.iface_menu.set("Спочатку підключіться")
@@ -1000,9 +1044,10 @@ class FullMikroTikApp(ctk.CTk):
             self.settings["username"] = self.user_in.get().strip()
             self.settings["api_port"], self.settings["use_ssl"] = port, use_ssl
             save_settings(self.settings)
-            self.after(0, lambda: (self.conn_btn.configure(text="Відключитись", fg_color="#D9534F"), self._show_login_fields(False), self._set_login_mode(False)))
+            self.after(0, lambda: (self.conn_btn.configure(text="Відключитись", fg_color="#D9534F"), self._set_login_mode(False, connected=True)))
             if ifaces:
                 self.after(0, lambda: (self.iface_menu.configure(values=ifaces), self.iface_menu.set(ifaces[0])))
+            self.after(0, self._autostart_monitoring)          # дані про завантаження показуються одразу після підключення
             self.log(f"Підключено до {self.host_in.get()}. Знайдено інтерфейсів: {len(ifaces)}")
             self._fetch_router_info()
             self._fetch_devices()
@@ -1057,6 +1102,7 @@ class FullMikroTikApp(ctk.CTk):
             self.inet_router = name
             self.inet_file = inet.internet_path(name)
             self.inet_state = inet.load_state(self.inet_file)
+            self.inet_samples.clear()
         now = time.time()
         had_events = bool(self.inet_state["events"])
         self.inet_state, changed = inet.record(self.inet_state, status["online"], now)
@@ -1070,7 +1116,9 @@ class FullMikroTikApp(ctk.CTk):
         if changed or now - self._inet_saved > 60:
             inet.save_state(self.inet_file, self.inet_state)
             self._inet_saved = now
+        self.inet_samples.append((now, inet.quality(status)))
         self.inet_panel.set_status(status, self.inet_state, now)
+        self.inet_panel.set_samples(self.inet_samples)
 
     def open_internet(self):
         dlg = getattr(self, "_inet_dlg", None)
@@ -1409,16 +1457,20 @@ class FullMikroTikApp(ctk.CTk):
             return
         self._run_bg(lambda: (self.mt.add_firewall_block(ip, comment="Blocked from Devices tab"), self.log(f"Пристрій {ip} додано у PY_BLOCKLIST."), self.after(0, lambda: self.dev_block_ip.delete(0, "end"))))
 
+    def _autostart_monitoring(self):
+        if self.is_connected and not self.monitoring_active:
+            self.toggle_monitoring()
+
     def toggle_monitoring(self):
         if not self.is_connected:
             show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
             return
         self.monitoring_active = not self.monitoring_active
         if self.monitoring_active:
-            self.mon_btn.configure(text="Зупинити графіки", fg_color="#D9534F")
+            self.mon_btn.configure(text="Зупинити оновлення", fg_color="#D9534F")
             threading.Thread(target=self._monitor_loop, daemon=True).start()
         else:
-            self.mon_btn.configure(text="Запустити графіки (2с)", fg_color=self.accent_color)
+            self.mon_btn.configure(text="Запустити оновлення (2с)", fg_color=self.accent_color)
 
     def _monitor_loop(self):
         while self.monitoring_active and self.is_connected:
@@ -1428,7 +1480,7 @@ class FullMikroTikApp(ctk.CTk):
             except Exception as e:
                 self.log(f"Помилка моніторингу: {e}")
                 self.monitoring_active = False
-                self.after(0, lambda: self.mon_btn.configure(text="Запустити графіки (2с)", fg_color=self.accent_color))
+                self.after(0, lambda: self.mon_btn.configure(text="Запустити оновлення (2с)", fg_color=self.accent_color))
                 break
             self._nap(self._interval(2, self._monitor_visible()), lambda: self.monitoring_active)
 

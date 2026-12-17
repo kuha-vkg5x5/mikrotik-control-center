@@ -28,6 +28,7 @@ DEFAULTS = {
     "window": "",                      # останні розмір і позиція вікна ('1280x760+10+20')
     "maximized": False,
     "dialog_sizes": {},                # запам'ятані розміри діалогів
+    "tab_order": [],                   # порядок вкладок у лівому меню (назви), порожньо = стандартний
 }
 
 THEMES = ("Dark", "Light", "System")
@@ -72,6 +73,8 @@ def _clean(raw):
     result["window"] = lp.valid_window(raw.get("window"))
     result["maximized"] = raw.get("maximized") is True
     result["dialog_sizes"] = lp.clean_dialog_sizes(raw.get("dialog_sizes"))
+    order = raw.get("tab_order")
+    result["tab_order"] = [s for s in order if isinstance(s, str)][:30] if isinstance(order, list) else []
     return result
 
 

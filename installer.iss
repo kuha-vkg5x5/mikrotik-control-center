@@ -2,7 +2,7 @@
 ; Перед компіляцією зберіть програму: .\build_exe.bat  (має з'явитися тека dist\micro з micro.exe)
 
 #define MyAppName "MikroTik Control Center"
-#define MyAppVersion "1.13.0"
+#define MyAppVersion "1.14.0"
 #define MyAppExeName "micro.exe"
 
 [Setup]

@@ -1,6 +1,7 @@
 """Панель «Інтернет» для вкладки Моніторинг і вікно «Інтернет і логи» (перепади + журнал роутера)."""
 import threading
 import time
+import tkinter as tk
 
 import customtkinter as ctk
 
@@ -22,25 +23,89 @@ def _pair(key):
     return (LIGHT[key], DARK[key])
 
 
+LEVEL_LINE = {2: GOOD, 1: WARN, 0: BAD}
+LEVEL_NAMES = {2: "є", 1: "просадка", 0: "немає"}
+
+
+def chart_points(samples, t0, t1, width, top, bottom):
+    """Перетворює вибірки (час, якість 0/1/2) у точки малювання. Чиста функція (її перевіряють тести).
+
+    Повертає список (x, y, рівень). Якість 2 малюється зверху, 1 — посередині, 0 — знизу."""
+    span = max(1.0, t1 - t0)
+    ys = {2: top, 1: (top + bottom) / 2, 0: bottom}
+    return [(round((t - t0) / span * width, 1), ys[q], q) for t, q in samples if t0 <= t <= t1 and q in ys]
+
+
+class AvailabilityChart(tk.Canvas):
+    """Графік наявності інтернету: зелена лінія — є, помаранчева — просадка, червона — немає."""
+
+    def __init__(self, master, height=74):
+        super().__init__(master, height=height, highlightthickness=0, bd=0)
+        self.samples = []
+        self.bind("<Configure>", lambda e: self.redraw())
+
+    def set_samples(self, samples):
+        self.samples = list(samples)
+        self.redraw()
+
+    def redraw(self):
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 120 or h < 30:
+            return
+        mode = ctk.get_appearance_mode()
+        pal = DARK if str(mode).lower() == "dark" else LIGHT
+        self.delete("all")
+        self.configure(bg=pal["surface"])
+        left, right, top, bottom = 74, 10, 12, h - 20
+        width = w - left - right
+        for q, y in ((2, top), (1, (top + bottom) / 2), (0, bottom)):
+            self.create_line(left, y, left + width, y, fill=pal["grid"], dash=(2, 4))
+            self.create_text(left - 8, y, text=LEVEL_NAMES[q], anchor="e", fill=LEVEL_LINE[q], font=ui_font(9))
+        if len(self.samples) < 1:
+            self.create_text(left + width / 2, h / 2, text="Графік з'явиться після перших перевірок (кожні 10 с)",
+                             fill=pal["muted"], font=ui_font(10))
+            return
+        t1 = self.samples[-1][0]
+        t0 = min(self.samples[0][0], t1 - 60)
+        pts = chart_points(self.samples, t0, t1, width, top, bottom)
+        pts = [(left + x, y, q) for x, y, q in pts]
+        for k, (x, y, q) in enumerate(pts):
+            if k:
+                px, py, pq = pts[k - 1]
+                self.create_line(px, py, x, py, fill=LEVEL_LINE[pq], width=3, capstyle="round")      # рівна ділянка попереднього рівня
+                if py != y:
+                    self.create_line(x, py, x, y, fill=LEVEL_LINE[q], width=3, capstyle="round")      # перехід до нового рівня
+        x, y, q = pts[-1]
+        self.create_oval(x - 4, y - 4, x + 4, y + 4, fill=LEVEL_LINE[q], outline="")
+        span = int(t1 - t0)
+        label = f"{span // 3600} год {span % 3600 // 60} хв" if span >= 3600 else f"{max(1, span // 60)} хв"
+        self.create_text(left, h - 8, text=f"← {label} тому", anchor="w", fill=pal["muted"], font=ui_font(9))
+        self.create_text(left + width, h - 8, text="зараз", anchor="e", fill=pal["muted"], font=ui_font(9))
+
+
 class InternetPanel(ctk.CTkFrame):
-    """Компактна смужка: індикатор, статус, «востаннє був» і кнопка відкриття історії та логів."""
+    """Панель «Інтернет»: індикатор, статус, активні WAN (багато місця) і графік наявності інтернету."""
 
     def __init__(self, master, on_open, on_refresh=None):
         super().__init__(master, corner_radius=18, fg_color=_pair("surface"))
-        self.dot = ctk.CTkLabel(self, text=DOT, font=ui_font(26, "bold"), text_color=UNKNOWN, width=34)
-        self.dot.pack(side="left", padx=(14, 4), pady=6)
-        text = ctk.CTkFrame(self, fg_color="transparent")
-        text.pack(side="left", fill="x", expand=True, pady=6)
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.pack(fill="x")
+        self.dot = ctk.CTkLabel(head, text=DOT, font=ui_font(26, "bold"), text_color=UNKNOWN, width=34)
+        self.dot.pack(side="left", padx=(14, 4), pady=(8, 2))
+        text = ctk.CTkFrame(head, fg_color="transparent")
+        text.pack(side="left", fill="x", expand=True, pady=(8, 2))
         self.main = ctk.CTkLabel(text, text="", font=ui_font(15, "bold"), anchor="w")
         self.main.pack(fill="x")
         self.extra = ctk.CTkLabel(text, text="", font=ui_font(12), anchor="w", text_color=_pair("muted"))
         self.extra.pack(fill="x")
-        self.wan = ctk.CTkLabel(text, text="", font=ui_font(12, "bold"), anchor="w")
-        self.wan.pack(fill="x")
-        self.open_btn = ctk.CTkButton(self, text="Історія й логи", width=130, command=on_open)
+        self.open_btn = ctk.CTkButton(head, text="Історія й логи", width=130, command=on_open)
         self.open_btn.pack(side="right", padx=(4, 14))
-        self.refresh_btn = ctk.CTkButton(self, text="Перевірити зараз", width=150, command=on_refresh or (lambda: None))
+        self.refresh_btn = ctk.CTkButton(head, text="Перевірити зараз", width=150, command=on_refresh or (lambda: None))
         self.refresh_btn.pack(side="right", padx=4)
+        self.wan = ctk.CTkLabel(self, text="", font=ui_font(13, "bold"), anchor="w", justify="left")
+        self.wan.bind("<Configure>", lambda e: self.wan.configure(wraplength=max(200, e.width - 24)))
+        self.chart = AvailabilityChart(self)
+        self.chart.pack(fill="x", padx=14, pady=(2, 10))
         self.reset()
 
     def set_checking(self):
@@ -54,6 +119,10 @@ class InternetPanel(ctk.CTkFrame):
     def reset(self):
         self.done_checking()
         self.set_status(None, {}, time.time())
+        self.chart.set_samples([])
+
+    def set_samples(self, samples):
+        self.chart.set_samples(samples)
 
     def set_status(self, status, state, now):
         main, extra = inet.status_lines(status, state, now)
@@ -64,7 +133,7 @@ class InternetPanel(ctk.CTkFrame):
         wan = (status or {}).get("wan")
         if wan:
             self.wan.configure(text=wan["text"], text_color=WARN if wan["level"] == "warn" else GOOD)
-            self.wan.pack(fill="x")
+            self.wan.pack(fill="x", padx=(52, 14), pady=(0, 2), before=self.chart)
         else:
             self.wan.pack_forget()
 
