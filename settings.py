@@ -28,6 +28,8 @@ DEFAULTS = {
     "window": "",                      # останні розмір і позиція вікна ('1280x760+10+20')
     "maximized": False,
     "dialog_sizes": {},                # запам'ятані розміри діалогів
+    "glass_buttons": 60,               # прозорість кнопок, % (0–90)
+    "glass_tabs": 60,                  # прозорість вкладок і карток, % (0–90)
     "tab_order": [],                   # порядок вкладок у лівому меню (назви), порожньо = стандартний
 }
 
@@ -73,6 +75,9 @@ def _clean(raw):
     result["window"] = lp.valid_window(raw.get("window"))
     result["maximized"] = raw.get("maximized") is True
     result["dialog_sizes"] = lp.clean_dialog_sizes(raw.get("dialog_sizes"))
+    for key in ("glass_buttons", "glass_tabs"):
+        value = raw.get(key, DEFAULTS[key])
+        result[key] = max(0, min(90, value)) if isinstance(value, int) and not isinstance(value, bool) else DEFAULTS[key]
     order = raw.get("tab_order")
     result["tab_order"] = [s for s in order if isinstance(s, str)][:30] if isinstance(order, list) else []
     return result

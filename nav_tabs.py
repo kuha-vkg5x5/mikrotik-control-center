@@ -7,7 +7,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from icons import draw_icon
-from ui_theme import DARK, LIGHT, get_accent, lighten, mix, palette
+from ui_theme import DARK, LIGHT, get_accent, glass_border, glass_fill, lighten, mix, palette
 from fonts import ui_font
 
 
@@ -24,7 +24,7 @@ def selected_bg(mode, accent):
 class _NavItem(tk.Canvas):
     DRAG_START = 6          # px руху, після якого натискання вважається перетягуванням, а не кліком
 
-    def __init__(self, master, label, icon, command, height=44, on_drag=None, on_drop=None):
+    def __init__(self, master, label, icon, command, height=48, on_drag=None, on_drop=None):
         super().__init__(master, height=height, highlightthickness=0, bd=0, cursor="hand2")
         self.label, self.icon, self.command = label, icon, command
         self.selected = False
@@ -66,6 +66,7 @@ class _NavItem(tk.Canvas):
         self.redraw()
 
     def redraw(self):
+        """Плитка зі скляною заливкою (прозорість налаштовується у «Вигляді») і значком у квадратному «бейджі»."""
         mode = ctk.get_appearance_mode()
         pal = palette(mode)
         accent = get_accent()
@@ -74,20 +75,24 @@ class _NavItem(tk.Canvas):
         w, h = self.winfo_width(), self.winfo_height()
         if w < 20:
             return
-        if self.selected or self.hover or self._dragging:
-            fill = selected_bg(mode, accent) if self.selected else pal["surface2"]
-            self._round(6, 3, w - 6, h - 3, 12, fill)
+        boost = 0.16 if self.selected else (0.10 if (self.hover or self._dragging) else 0.0)
+        fill = glass_fill("tabs", mode, under=pal["surface"], boost=boost)
         if self.selected:
-            self.create_rectangle(0, 10, 4, h - 10, fill=accent, outline=accent)
-        color = accent if self.selected else pal["muted"]
-        draw_icon(self, self.icon, color, size=20, x=18, y=(h - 20) / 2)
-        self.create_text(48, h / 2, text=self.label, anchor="w", fill=pal["text"] if self.selected else pal["muted"],
+            fill = mix(fill, accent, 0.22)
+        border = accent if self.selected else glass_border(mode, under=pal["surface"], strength=0.28 if self.hover else 0.16)
+        self._round(5, 3, w - 5, h - 3, 14, fill, border, 2 if self.selected else 1)
+        badge = min(h - 14, 30)
+        bx, by = 14, (h - badge) / 2
+        self._round(bx, by, bx + badge, by + badge, 9, mix(fill, accent, 0.30 if self.selected else 0.12), "", 0)
+        color = accent if self.selected else pal["text"]
+        draw_icon(self, self.icon, color, size=18, x=bx + (badge - 18) / 2, y=by + (badge - 18) / 2)
+        self.create_text(bx + badge + 12, h / 2, text=self.label, anchor="w", fill=pal["text"] if self.selected else pal["muted"],
                          font=ui_font(11, "bold" if self.selected else "normal"))
 
-    def _round(self, x1, y1, x2, y2, r, fill):
+    def _round(self, x1, y1, x2, y2, r, fill, outline="", width=1):
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
                x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-        self.create_polygon(pts, smooth=True, fill=fill, outline="")
+        self.create_polygon(pts, smooth=True, fill=fill, outline=outline or fill, width=width)
 
 
 class NavTabs(ctk.CTkFrame):
@@ -117,16 +122,20 @@ class NavTabs(ctk.CTkFrame):
 
     def add(self, name, label=None, icon="monitor"):
         page = ctk.CTkFrame(self.content, corner_radius=20, fg_color=_pair("surface"))
+        page.pack_propagate(False)           # сторінка не росте за вмістом, тож нижні кути не обрізаються рамкою вікна
         title = ctk.CTkLabel(page, text=(label or name).upper(), font=ui_font(20), anchor="w",
                              text_color=_pair("muted"))
         title.pack(fill="x", padx=18, pady=(12, 0))
+        # вміст лежить у внутрішній рамці з відступами: інакше вона перекриває закруглені кути сторінки
+        body = ctk.CTkFrame(page, fg_color="transparent", corner_radius=0)
+        body.pack(fill="both", expand=True, padx=8, pady=(0, 10))
         item = _NavItem(self.nav, label or name, icon, lambda n=name: self.set(n), on_drag=self._drag, on_drop=self._drop)
-        item.pack(fill="x", pady=1)
+        item.pack(fill="x", pady=2)
         self._pages[name], self._items[name] = page, item
         self._order.append(name)
         if self._current is None:
             self.set(name)
-        return page
+        return body
 
     def set(self, name):
         if name not in self._pages:
@@ -148,7 +157,7 @@ class NavTabs(ctk.CTkFrame):
         if not n:
             return
         avail = self.sidebar.winfo_height() - self.head.winfo_reqheight() - 40
-        height = max(28, min(44, avail // n - 2))
+        height = max(30, min(48, avail // n - 2))
         for item in self._items.values():
             if int(item.cget("height")) != height:
                 item.configure(height=height)
@@ -167,7 +176,7 @@ class NavTabs(ctk.CTkFrame):
         for name in self._order:
             self._items[name].pack_forget()
         for name in self._order:
-            self._items[name].pack(fill="x", pady=1)
+            self._items[name].pack(fill="x", pady=2)
 
     def move(self, name, target):
         """Переносить вкладку на позицію target (0 — зверху)."""
@@ -183,7 +192,7 @@ class NavTabs(ctk.CTkFrame):
 
     def _drag(self, item, y_root):
         name = next((n for n, i in self._items.items() if i is item), None)
-        slot = max(1, item.winfo_height() + 2)
+        slot = max(1, item.winfo_height() + 4)
         self.move(name, int((y_root - self.nav.winfo_rooty()) // slot))
 
     def _drop(self, item):

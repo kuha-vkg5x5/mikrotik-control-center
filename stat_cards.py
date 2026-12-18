@@ -5,7 +5,7 @@ from functools import lru_cache
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
-from ui_theme import BAD, GOOD, format_count, get_accent, glass_colors, gradient_for, palette
+from ui_theme import BAD, GOOD, format_count, get_accent, glass_border, glass_colors, glass_fill, gradient_for, palette
 from fonts import ui_font
 
 CARD_HEIGHT = 92          # при масштабі 100%
@@ -83,7 +83,13 @@ class StatCard(tk.Canvas):
     # ---- вигляд
     def _colors(self):
         base = get_accent() if self.color == "accent" else self.color
-        return glass_colors(base, ctk.get_appearance_mode())
+        mode = ctk.get_appearance_mode()
+        pal = palette(mode)
+        left = glass_fill("tabs", mode, under=pal["surface"])
+        right = glass_fill("tabs", mode, under=pal["surface"], boost=0.10)
+        border = glass_border(mode, under=pal["surface"], strength=0.30)
+        number = glass_colors(base, mode)[3]                 # число лишає колір сенсу (CPU — оранжевий, RX — зелений…)
+        return left, right, border, number
 
     def redraw(self):
         w, h = self.winfo_width(), self.winfo_height()

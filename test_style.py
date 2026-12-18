@@ -61,3 +61,37 @@ def test_map_color_handles_strings_and_pairs():
     assert _map_color(("#FFFFFF", "#000000"), mapping) == ("#EEEEEE", "#000000")
     assert _map_color(("#111111", "#000000"), mapping) is None
     assert _map_color("transparent", mapping) is None and _map_color(None, mapping) is None
+
+
+def test_glass_transparency_moves_fill_towards_background():
+    old = dict(ut.GLASS)
+    try:
+        ut.set_glass("tabs", 0)
+        solid = ut.glass_fill("tabs", "dark")
+        ut.set_glass("tabs", 90)
+        clear = ut.glass_fill("tabs", "dark")
+        under = ut.palette("dark")["surface"]
+        assert abs(ut.luminance(clear) - ut.luminance(under)) < abs(ut.luminance(solid) - ut.luminance(under))
+        ut.set_glass("tabs", 500)
+        assert ut.get_glass("tabs") == 90
+        ut.set_glass("tabs", "x")
+        assert ut.get_glass("tabs") == 90
+    finally:
+        ut.GLASS.update(old)
+
+
+def test_glass_button_style_has_day_and_night_colors():
+    style = ut.glass_button_style()
+    assert len(style["fg_color"]) == 2 and style["border_width"] == 1
+    assert ut.glass_button_style(danger=True)["text_color"] != style["text_color"]
+
+
+def test_glass_settings_are_clamped():
+    assert _clean({})["glass_buttons"] == 60 and _clean({"glass_tabs": 200})["glass_tabs"] == 90
+    assert _clean({"glass_tabs": "x"})["glass_tabs"] == 60 and _clean({"glass_buttons": -5})["glass_buttons"] == 0
+
+
+def test_polling_constants_are_fast():
+    import app_gui
+    assert app_gui.FullMikroTikApp.INET_FAST_PAUSE <= 3
+    assert app_gui.FullMikroTikApp.INET_OK_PAUSE <= 6

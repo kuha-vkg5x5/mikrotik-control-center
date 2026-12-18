@@ -4,7 +4,7 @@ from tkinter import colorchooser
 import customtkinter as ctk
 
 from banner import GradientBanner
-from ui_apply import restyle
+from ui_apply import make_solid, restyle
 from ui_theme import ACCENT_PRESETS, CUSTOM_ACCENT, DARK, DEFAULT_CUSTOM, LIGHT, accent_pair, get_accent, is_valid_hex
 from fonts import ui_font
 
@@ -28,7 +28,8 @@ def _pair(key):
 class AppearanceDialog(ctk.CTkToplevel):
     """Живе налаштування: кожна зміна одразу застосовується через on_theme(тема) і on_accent(назва, hex)."""
 
-    def __init__(self, parent, theme, accent, custom_hex, on_theme, on_accent, backgrounds=None, on_background=None):
+    def __init__(self, parent, theme, accent, custom_hex, on_theme, on_accent, backgrounds=None, on_background=None,
+                 glass=None, on_glass=None):
         super().__init__(parent)
         self.title("Вигляд")
         self.resizable(False, False)
@@ -36,6 +37,8 @@ class AppearanceDialog(ctk.CTkToplevel):
         self.transient(parent)
         self._on_theme, self._on_accent = on_theme, on_accent
         self._on_background = on_background
+        self._on_glass = on_glass
+        self._glass = dict(glass or {"buttons": 60, "tabs": 60})
         self._backgrounds = dict(backgrounds or {})          # {'dark': '#...' або '', 'light': ...}
         self.accent = accent
         self.custom_hex = custom_hex if is_valid_hex(custom_hex) else DEFAULT_CUSTOM
@@ -72,13 +75,41 @@ class AppearanceDialog(ctk.CTkToplevel):
 
         if on_background:
             self._build_background_section(card)
+        if on_glass:
+            self._build_glass_section(card)
 
         self.done_btn = ctk.CTkButton(card, text="Готово", width=120, height=34, corner_radius=17, command=self.destroy)
+        make_solid(self.done_btn)
         self.done_btn.pack(pady=(8, 18))
         self._mark_selected()
         self.restyle()
         self.bind("<Escape>", lambda e: self.destroy())
         self.after(10, self._place, parent)
+
+    def _build_glass_section(self, card):
+        """Повзунки прозорості: 0 % — суцільні плитки, 90 % — майже прозорі."""
+        ctk.CTkLabel(card, text="Прозорість скла", font=ui_font(13, "bold")).pack(anchor="w", padx=22, pady=(12, 0))
+        self.glass_sliders, self.glass_labels = {}, {}
+        for kind, title in (("buttons", "Кнопки"), ("tabs", "Вкладки й картки")):
+            row = ctk.CTkFrame(card, fg_color="transparent")
+            row.pack(fill="x", padx=22, pady=(4, 0))
+            ctk.CTkLabel(row, text=title, width=120, anchor="w", font=ui_font(12)).pack(side="left")
+            slider = ctk.CTkSlider(row, from_=0, to=90, number_of_steps=18, width=170,
+                                   command=lambda v, k=kind: self._glass_changed(k, v))
+            slider.set(self._glass.get(kind, 60))
+            slider.pack(side="left", padx=8)
+            label = ctk.CTkLabel(row, text=f"{self._glass.get(kind, 60)} %", width=44, anchor="e", font=ui_font(12))
+            label.pack(side="left")
+            self.glass_sliders[kind], self.glass_labels[kind] = slider, label
+
+    def _glass_changed(self, kind, value):
+        value = int(round(float(value) / 5) * 5)
+        if value == self._glass.get(kind):
+            return
+        self._glass[kind] = value
+        self.glass_labels[kind].configure(text=f"{value} %")
+        self._on_glass(kind, value)
+        self.restyle()
 
     def _mode(self):
         """'light' або 'dark' — яка тема зараз видима (для «Система» береться системна)."""

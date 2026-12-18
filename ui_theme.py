@@ -104,6 +104,52 @@ def glass_colors(color, mode):
     return left, right, border, number
 
 
+# ---------- «скляні» кнопки й плитки: сіро-зелена напівпрозора заливка ----------
+# Tk не вміє справжню прозорість, тому «прозорість» = змішування кольору плитки з тим, що під нею.
+GLASS = {"buttons": 60, "tabs": 60}                 # прозорість у відсотках: 0 — суцільна, 90 — майже невидима
+GLASS_TINT = {"dark": "#3C6B58", "light": "#7FB398"}   # сіро-зелений відтінок скла
+GLASS_RED = "#FF5A4F"
+
+
+def set_glass(kind, percent):
+    try:
+        GLASS[kind] = max(0, min(90, int(percent)))
+    except (TypeError, ValueError):
+        pass
+
+
+def get_glass(kind):
+    return GLASS[kind]
+
+
+def glass_fill(kind, mode, under=None, boost=0.0, tint=None):
+    """Колір скляної заливки: чим більша прозорість, тим ближче до кольору підкладки під нею."""
+    mode = "light" if str(mode).lower() == "light" else "dark"
+    under = under or palette(mode)["surface"]
+    opacity = 1 - GLASS[kind] / 100
+    return mix(under, tint or GLASS_TINT[mode], max(0.0, min(1.0, opacity * 0.9 + boost)))
+
+
+def glass_border(mode, under=None, strength=0.38, tint=None):
+    mode = "light" if str(mode).lower() == "light" else "dark"
+    under = under or palette(mode)["surface"]
+    return mix(under, tint or get_accent(), strength)
+
+
+def glass_button_style(danger=False):
+    """Параметри CTkButton для скляної кнопки у вигляді пар (день, ніч). danger — червонувате скло."""
+    def pair(fn):
+        return (fn("light"), fn("dark"))
+    tint = (lambda m: GLASS_RED) if danger else (lambda m: None)
+    return dict(
+        fg_color=pair(lambda m: glass_fill("buttons", m, tint=tint(m))),
+        hover_color=pair(lambda m: glass_fill("buttons", m, boost=0.14, tint=tint(m))),
+        border_color=pair(lambda m: glass_border(m, strength=0.5, tint=GLASS_RED if danger else None)),
+        border_width=1,
+        text_color=(("#A32A22", "#FF9A92") if danger else (LIGHT["text"], DARK["text"])),
+    )
+
+
 def gradient_for(color):
     """Пара кольорів для градієнтної картки: основний і трохи зсунутий по відтінку/світліший."""
     base = color

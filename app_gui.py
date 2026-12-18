@@ -7,11 +7,12 @@ from core_mikrotik import MikroTikManager, build_backup_name
 from settings import load_settings, save_settings
 from resources import set_window_icon
 from ui_style import round_widgets
-from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, get_accent, palette, set_accent
+from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, get_accent, get_glass, palette, set_accent, set_glass
 from flow_layout import FlowLayout, make_flow
+from table_text import format_table
 from nav_tabs import NavTabs
 from appearance import AppearanceDialog
-from ui_apply import install_button_contrast, recolor, restyle
+from ui_apply import install_button_contrast, make_solid, recolor, restyle
 from stat_cards import StatRow
 from chart_panel import ChartPanel
 from fw_analytics import (build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
@@ -74,6 +75,8 @@ class FullMikroTikApp(ctk.CTk):
             save_settings(self.settings)
         apply_background("dark", self.settings.get("bg_dark") or None)       # власні кольори фону — до створення віджетів
         apply_background("light", self.settings.get("bg_light") or None)
+        set_glass("buttons", self.settings.get("glass_buttons", 60))                 # прозорість скляних кнопок і плиток
+        set_glass("tabs", self.settings.get("glass_tabs", 60))
         self._restore_window()
         self.size_memory = lp.SizeMemory(self.settings["dialog_sizes"], self._save_settings)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -103,6 +106,9 @@ class FullMikroTikApp(ctk.CTk):
         self._dev_by_ip = {}         # ip -> запис пристрою (mac, інтерфейс) для дій над вибраним клієнтом
         self.inet_file = None
         self._inet_saved = 0.0
+        self._dev_gen = 0
+        self._inet_fast = False                             # після збою перевіряємо частіше
+        self._inet_kick = False
         self._inet_gen = 0                                  # номер поточного циклу перевірки (старі цикли самі зупиняються)
         self.accent_color = accent_pair("Orange")[0]
         # історія вимірювань: (час, cpu, rx, tx); 180 точок ≈ 6 хв при кроці 2 с
@@ -146,6 +152,7 @@ class FullMikroTikApp(ctk.CTk):
         if self.settings["use_ssl"]:
             self.ssl_chk.select()
         self.conn_btn = ctk.CTkButton(top, text="Підключитись", width=115, command=self.toggle_conn)
+        make_solid(self.conn_btn)                           # головна кнопка лишається яскравою, як на прикладі
         self.conn_btn.pack(side="left", padx=8)
         self.remember_chk = ctk.CTkCheckBox(top, text="Запам'ятати", width=100, checkbox_width=20, checkbox_height=20)
         self.remember_chk.pack(side="left", padx=(2, 6))
@@ -449,7 +456,7 @@ class FullMikroTikApp(ctk.CTk):
         fw_right.pack(side="right", fill="y", padx=(6, 5), pady=2)
         fw_right.pack_propagate(False)
         self.fw_right = fw_right        # порожнє місце: поверх нього лежить панель «Блокування» (до самого низу вікна)
-        self.fw_block_panel = ctk.CTkFrame(self, corner_radius=14, fg_color=_pair("surface"))
+        self.fw_block_panel = ctk.CTkFrame(self.tab_fw_mon, corner_radius=14, fg_color=_pair("surface2"))
         self.fw_block_panel.pack_propagate(False)             # розмір панелі задаємо ми, а не її вміст
         ctk.CTkLabel(self.fw_block_panel, text="Блокування", font=ui_font(13, "bold"), anchor="w").pack(side="top", fill="x", padx=12, pady=(8, 0))
         self.fw_blocking_box = ctk.CTkTextbox(self.fw_block_panel, font=ui_font(11), wrap="word", state="disabled")
@@ -478,7 +485,6 @@ class FullMikroTikApp(ctk.CTk):
 
         ctk.CTkLabel(self.tab_bkp, text="Створює .backup та .rsc на роутері, завантажує в папку backups (у даних програми) і видаляє з роутера.").pack(pady=15)
         name_row = ctk.CTkFrame(self.tab_bkp, fg_color="transparent")
-        self._flow_frames.append(name_row)
         name_row.pack(pady=6)
         self.bkp_name = ctk.CTkEntry(name_row, placeholder_text="Назва (для .backup і .rsc)", width=260)
         self.bkp_name.pack(side="left", padx=5)
@@ -839,6 +845,7 @@ class FullMikroTikApp(ctk.CTk):
         for chart in (self.fw_chart,):
             chart.set_accent()
         self._redraw_charts()
+        self.inet_panel.chart.redraw()
         self._render_fw_analytics()
         self._restore_dev_selection()
         self._restore_tun_selection(self._tun_rows())
@@ -857,7 +864,16 @@ class FullMikroTikApp(ctk.CTk):
         self._look_dlg = AppearanceDialog(self, self.settings["theme"], self.settings["accent"],
                                           self.settings["custom_accent"], self.change_theme, self.change_accent,
                                           {"dark": self.settings.get("bg_dark", ""), "light": self.settings.get("bg_light", "")},
-                                          self.change_background)
+                                          self.change_background,
+                                          {"buttons": self.settings.get("glass_buttons", 60), "tabs": self.settings.get("glass_tabs", 60)},
+                                          self.change_glass)
+
+    def change_glass(self, kind, value):
+        """Прозорість скляних елементів: kind — 'buttons' (кнопки) або 'tabs' (вкладки й картки), value — 0…90 %."""
+        set_glass(kind, value)
+        self.settings["glass_buttons" if kind == "buttons" else "glass_tabs"] = get_glass(kind)
+        self._schedule_save()
+        self._refresh_visuals()
 
     def change_background(self, mode, color):
         """Колір фону для теми mode ('dark'/'light'): None — повернути стандартний. Застосовується до всіх вікон одразу."""
@@ -1008,6 +1024,7 @@ class FullMikroTikApp(ctk.CTk):
             self.tun_cards.reset()
             self._render_tunnels()
             self._inet_gen += 1
+            self._dev_gen += 1
             self._usage_gen += 1
             self._save_usage()
             self.inet_panel.reset()
@@ -1057,6 +1074,7 @@ class FullMikroTikApp(ctk.CTk):
             self._fetch_blocking(True)
             self._start_internet_loop()
             self._start_usage_loop()
+            self._start_devices_loop()
         except Exception as e:
             hint = connection_hint(e, parse_port(self.port_in.get()) or API_PORT)
             self.log(f"Помилка підключення: {hint or e}")
@@ -1084,19 +1102,26 @@ class FullMikroTikApp(ctk.CTk):
             return
         self.after(0, lambda: self._apply_internet(status, gen, manual))
 
+    INET_OK_PAUSE = 6          # с між перевірками, коли все гаразд
+    INET_FAST_PAUSE = 2        # с після збою/зміни стану: швидко підтверджуємо відновлення чи зникнення
+
     def _internet_loop(self, gen):
         while gen == self._inet_gen and self.is_connected:
             self._internet_check(gen)
-            for _ in range(10):                      # пауза 10 с, але швидко реагуємо на відключення
-                if gen != self._inet_gen or not self.is_connected:
-                    return
-                time.sleep(1)
+            pause = self.INET_FAST_PAUSE if self._inet_fast else self.INET_OK_PAUSE
+            end = time.time() + pause
+            while time.time() < end:                 # дрібні кроки: швидко реагуємо на відключення/«Перевірити зараз»
+                if gen != self._inet_gen or not self.is_connected or self._inet_kick:
+                    break
+                time.sleep(0.25)
+            self._inet_kick = False
 
     def _apply_internet(self, status, gen, manual=False):
         self.inet_panel.done_checking()
         if gen != self._inet_gen:                    # результат від старого підключення
             return
         self.inet_details = list(status.get("details", []))
+        self._inet_fast = (not status["online"]) or inet.quality(status) < 2
         name = status["router_name"]
         if name != self.inet_router:                 # інший роутер -> окремий файл історії
             self.inet_router = name
@@ -1153,6 +1178,18 @@ class FullMikroTikApp(ctk.CTk):
 
     def show_router_details(self):
         self._run_bg(self._fetch_router_info, True)
+
+    def _start_devices_loop(self):
+        self._dev_gen += 1
+        threading.Thread(target=self._devices_loop, args=(self._dev_gen,), daemon=True).start()
+
+    def _devices_loop(self, gen):
+        """Автооновлення списку пристроїв: 4 с на відкритій вкладці, рідше у фоні."""
+        alive = lambda: gen == self._dev_gen
+        self._nap(self._interval(4, self._tab_is("Підключені пристрої")), alive)
+        while alive() and self.is_connected:
+            self._fetch_devices()
+            self._nap(self._interval(4, self._tab_is("Підключені пристрої")), alive)
 
     def refresh_devices(self):
         self._run_bg(self._fetch_devices)
@@ -1513,11 +1550,12 @@ class FullMikroTikApp(ctk.CTk):
         try:
             data = self.mt.get_firewall_stats(table)
             summary = f"Активних з'єднань: {data['total_connections']}  |  У списку PY_BLOCKLIST: {data['blocked_ips_count']}  |  Таблиця: {table.upper()}"
-            lines = [f"{'#':<3} | {'ST':<3} | {'CHAIN':<10} | {'ACTION':<22} | {'PROTO/PORT':<13} | {'PACKETS':<10} | {'TRAFFIC (MB)':<12} | COMMENT\n", "-" * 115 + "\n"]
+            rows = []
             for r in data["rules"]:
-                status = "OFF" if r["disabled"] else "ON"
                 proto_port = f"{r['protocol']}:{r['dst_port']}" if r['dst_port'] else str(r['protocol'])
-                lines.append(f"{r['num']:<3} | {status:<3} | {r['chain']:<10} | {r['action']:<22} | {proto_port:<13} | {r['packets']:<10} | {r['mb']:<12} | {r['comment']}\n")
+                rows.append([r["num"], "OFF" if r["disabled"] else "ON", r["chain"], r["action"], proto_port, r["packets"], r["mb"], r["comment"]])
+            lines = [line + "\n" for line in format_table(["#", "ST", "CHAIN", "ACTION", "PROTO/PORT", "PACKETS", "TRAFFIC (MB)", "COMMENT"],
+                                                          rows, right=(5, 6))]          # ширина колонок підбирається за вмістом
             self.after(0, lambda: (self.fw_summary_lbl.configure(text=summary), self.fw_table_box.delete("1.0", "end"), self.fw_table_box.insert("end", "".join(lines))))
             self._fetch_fw_analytics()
         except Exception as e:
@@ -1584,15 +1622,16 @@ class FullMikroTikApp(ctk.CTk):
             show = self._tab_is("Моніторинг Firewall") and self.fw_view.get() == "Аналітика"
             if show:
                 self.update_idletasks()
-                x = self.fw_right.winfo_rootx() - self.winfo_rootx()
-                y = self.fw_right.winfo_rooty() - self.winfo_rooty()
-                w, h = self.fw_right.winfo_width(), self.winfo_height() - y - 12
+                page = self.tab_fw_mon                                   # панель лежить усередині сторінки — кути завжди закруглені
+                x = self.fw_right.winfo_rootx() - page.winfo_rootx()
+                y = self.fw_right.winfo_rooty() - page.winfo_rooty()
+                w, h = self.fw_right.winfo_width(), page.winfo_height() - y - 12
                 if w < 100 or h < 100:
                     return
                 self.fw_block_panel.configure(width=w, height=h)       # розмір у customtkinter задається через configure
                 self.fw_block_panel.place(x=x, y=y)
                 self.fw_block_panel.lift()
-                right = max(15, self.winfo_width() - x + 8)
+                right = 15
             else:
                 self.fw_block_panel.place_forget()
                 right = 15
