@@ -23,3 +23,14 @@ def test_smooth_curve_ends_and_is_monotonic():
     ys = [y for _, y in pts]
     assert ys == sorted(ys)
     assert abs(pts[1][1] - 10) < abs(pts[len(pts) // 2][1] - 10)   # повільний старт — не пряма лінія
+
+
+def test_quality_shares():
+    from internet_view import quality_shares
+    samples = [(0, 2), (1, 2), (2, 1), (3, 0), (9, 2)]
+    out = quality_shares(samples, 0, 10, 2)
+    assert len(out) == 2
+    first = out[0][1]
+    assert abs(first[2] - 0.5) < 1e-9 and abs(first[1] - 0.25) < 1e-9 and abs(first[0] - 0.25) < 1e-9
+    assert out[1][1][2] == 1.0
+    assert quality_shares([], 0, 10, 5) == []

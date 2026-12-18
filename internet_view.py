@@ -10,7 +10,7 @@ import router_logs as rl
 from banner import GradientBanner
 from fonts import mono_font, ui_font
 from ui_apply import restyle
-from ui_theme import BAD, DARK, GOOD, LIGHT, accent_pair, get_accent
+from ui_theme import BAD, DARK, GOOD, LIGHT, accent_pair, get_accent, mix
 from win_memory import start_size, track
 
 DOT = "●"
@@ -25,6 +25,28 @@ def _pair(key):
 
 LEVEL_LINE = {2: GOOD, 1: WARN, 0: BAD}
 LEVEL_NAMES = {2: "є", 1: "просадка", 0: "немає"}
+NEON = {2: "#2BFF88", 1: "#FFD60A", 0: "#FF3B5C"}      # неонові лінії графіка: зелена / жовта / червона
+NEON_LIGHT = {2: "#0FAE5A", 1: "#D49A00", 0: "#E0234A"}  # на світлому фоні — насиченіші, щоб їх було видно
+
+
+def quality_shares(samples, t0, t1, buckets):
+    """Ділить час на відрізки й рахує частку перевірок «є / просадка / немає» в кожному (0..1).
+
+    Повертає [(час середини, {2: частка, 1: частка, 0: частка}), ...]; порожні відрізки пропускаються.
+    Чиста функція (її перевіряють тести)."""
+    buckets = max(1, int(buckets))
+    span = max(1e-9, t1 - t0)
+    counts = [{2: 0, 1: 0, 0: 0} for _ in range(buckets)]
+    for t, q in samples:
+        if t0 <= t <= t1 and q in (0, 1, 2):
+            i = min(buckets - 1, int((t - t0) / span * buckets))
+            counts[i][q] += 1
+    out = []
+    for i, c in enumerate(counts):
+        n = sum(c.values())
+        if n:
+            out.append((t0 + span * (i + 0.5) / buckets, {q: c[q] / n for q in (2, 1, 0)}))
+    return out
 
 
 def chart_points(samples, t0, t1, width, top, bottom):
@@ -59,44 +81,55 @@ class AvailabilityChart(tk.Canvas):
         self.redraw()
 
     def redraw(self):
+        """Неоновий графік: три плавні лінії — частка часу з інтернетом (зелена), просадкою (жовта), без нього (червона)."""
         w, h = self.winfo_width(), self.winfo_height()
         if w < 120 or h < 30:
             return
         mode = ctk.get_appearance_mode()
         pal = DARK if str(mode).lower() == "dark" else LIGHT
+        bg = pal["surface"]
+        neon = NEON if pal is DARK else NEON_LIGHT
         self.delete("all")
-        self.configure(bg=pal["surface"])
-        left, right, top, bottom = 74, 10, 12, h - 20
-        width = w - left - right
-        for q, y in ((2, top), (1, (top + bottom) / 2), (0, bottom)):
-            self.create_line(left, y, left + width, y, fill=pal["grid"], dash=(2, 4))
-            self.create_text(left - 8, y, text=LEVEL_NAMES[q], anchor="e", fill=LEVEL_LINE[q], font=ui_font(9))
-        if len(self.samples) < 1:
-            self.create_text(left + width / 2, h / 2, text="Графік з'явиться після перших перевірок (кожні кілька секунд)",
+        self.configure(bg=bg)
+        left, right, top, bottom = 74, 12, 26, h - 20
+        width, height = w - left - right, bottom - top
+        for frac in (0, 0.25, 0.5, 0.75, 1):                       # сітка у стилі «кіберпанк»
+            y = bottom - frac * height
+            self.create_line(left, y, left + width, y, fill=mix(bg, pal["muted"], 0.18))
+            self.create_text(left - 8, y, text=f"{int(frac * 100)}%", anchor="e", fill=pal["muted"], font=ui_font(8))
+        for k in range(1, 8):
+            x = left + width * k / 8
+            self.create_line(x, top, x, bottom, fill=mix(bg, pal["muted"], 0.10))
+        if not self.samples:
+            self.create_text(left + width / 2, (top + bottom) / 2,
+                             text="Графік з'явиться після перших перевірок (кожні кілька секунд)",
                              fill=pal["muted"], font=ui_font(10))
             return
         t1 = self.samples[-1][0]
         t0 = min(self.samples[0][0], t1 - 60)
-        pts = chart_points(self.samples, t0, t1, width, top, bottom)
-        pts = [(left + x, y, q) for x, y, q in pts]
-        for k, (x, y, q) in enumerate(pts):
-            if not k:
-                continue
-            px, py, pq = pts[k - 1]
-            if py == y:
-                self.create_line(px, py, x, y, fill=LEVEL_LINE[q], width=3, capstyle="round")
-                continue
-            ramp = min(x - px, 40)                       # довжина плавного переходу (px)
-            start = x - ramp
-            if start > px:
-                self.create_line(px, py, start, py, fill=LEVEL_LINE[pq], width=3, capstyle="round")
-            worse = LEVEL_LINE[min(pq, q)]               # перехід фарбуємо гіршим рівнем
-            curve = [c for pt in smooth_curve(start, py, x, y) for c in pt]
-            self.create_line(*curve, fill=worse, width=3, capstyle="round", joinstyle="round", smooth=True)
-        x, y, q = pts[-1]
-        self.create_oval(x - 4, y - 4, x + 4, y + 4, fill=LEVEL_LINE[q], outline="")
-        span = int(t1 - t0)
-        label = f"{span // 3600} год {span % 3600 // 60} хв" if span >= 3600 else f"{max(1, span // 60)} хв"
+        buckets = max(2, min(48, width // 22, len(self.samples)))
+        shares = quality_shares(self.samples, t0, t1, buckets)
+        span = max(1e-9, t1 - t0)
+        for q in (0, 1, 2):                                        # зелена малюється останньою — зверху
+            color = neon[q]
+            pts = [(left + (t - t0) / span * width, bottom - sh[q] * height) for t, sh in shares]
+            if len(pts) == 1:
+                pts = [(left, pts[0][1]), (left + width, pts[0][1])]
+            flat = [c for p in pts for c in p]
+            for glow_w, amount in ((10, 0.12), (6, 0.25)):           # світіння: широкі «тьмяні» лінії під яскравою
+                self.create_line(*flat, fill=mix(bg, color, amount), width=glow_w, smooth=True,
+                                 capstyle="round", joinstyle="round")
+            self.create_line(*flat, fill=color, width=2, smooth=True, capstyle="round", joinstyle="round")
+            x, y = pts[-1]
+            self.create_oval(x - 3, y - 3, x + 3, y + 3, fill=color, outline="")
+        rx = left + width                                          # легенда над графіком, справа
+        for q in (0, 1, 2):
+            tid = self.create_text(rx, 9, text=LEVEL_NAMES[q], anchor="e", fill=neon[q], font=ui_font(9))
+            x1 = self.bbox(tid)[0]
+            self.create_line(x1 - 20, 9, x1 - 5, 9, fill=neon[q], width=3, capstyle="round")
+            rx = x1 - 32
+        span_s = int(t1 - t0)
+        label = f"{span_s // 3600} год {span_s % 3600 // 60} хв" if span_s >= 3600 else f"{max(1, span_s // 60)} хв"
         self.create_text(left, h - 8, text=f"← {label} тому", anchor="w", fill=pal["muted"], font=ui_font(9))
         self.create_text(left + width, h - 8, text="зараз", anchor="e", fill=pal["muted"], font=ui_font(9))
 
@@ -122,7 +155,7 @@ class InternetPanel(ctk.CTkFrame):
         self.refresh_btn.pack(side="right", padx=4)
         self.wan = ctk.CTkLabel(self, text="", font=ui_font(13, "bold"), anchor="w", justify="left")
         self.wan.bind("<Configure>", lambda e: self.wan.configure(wraplength=max(200, e.width - 24)))
-        self.chart = AvailabilityChart(self)
+        self.chart = AvailabilityChart(self, height=140)
         self.chart.pack(fill="x", padx=14, pady=(2, 10))
         self.reset()
 
