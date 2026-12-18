@@ -59,3 +59,30 @@ def clear_history(path):
         return True
     except OSError:
         return False
+
+
+def baseline_path(router_name, folder=None):
+    """Файл зі списком порушників на момент «Скинути лічильники» (окремий для кожного роутера)."""
+    return history_path(router_name, folder).replace("fw_history_", "fw_ips_baseline_")
+
+
+def load_baseline(path):
+    """Набір «список|адреса» або None, якщо скидання ще не було."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        keys = data.get("keys") if isinstance(data, dict) else None
+        return set(map(str, keys)) if isinstance(keys, list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_baseline(path, keys):
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"keys": sorted(keys)}, f)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False

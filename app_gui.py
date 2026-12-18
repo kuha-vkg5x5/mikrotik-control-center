@@ -10,14 +10,16 @@ from ui_style import round_widgets
 from ui_theme import BAD, CYAN, DARK, GOOD, LIGHT, ORANGE, VIOLET, accent_pair, apply_background, get_accent, get_glass, palette, set_accent, set_glass
 from flow_layout import FlowLayout, make_flow
 from table_text import format_table
+from mem_format import detail_lines
 from nav_tabs import NavTabs
 from appearance import AppearanceDialog
 from ui_apply import install_button_contrast, make_solid, recolor, restyle
 from stat_cards import StatRow
 from chart_panel import ChartPanel
-from fw_analytics import (build_sample, deltas, group_by, history_to_csv, parse_names, sum_window,
-                          summarize_address_lists, summarize_rules, window_deltas)
-from fw_history import add_sample, clear_history, history_path, load_history, save_history, should_store
+from fw_analytics import (build_sample, count_new_offenders, deltas, group_by, history_to_csv, offender_keys,
+                          parse_names, sum_window, summarize_address_lists, summarize_rules, window_deltas)
+from fw_history import (add_sample, baseline_path, clear_history, history_path, load_baseline, load_history,
+                        save_baseline, save_history, should_store)
 from tunnels import PROTOCOLS, count_states, diff_tunnels, filter_rows, row_tag, row_text, HEADER as TUNNEL_HEADER
 from topology_view import TopologyView
 from client_actions import device_title, saved_login
@@ -57,7 +59,7 @@ PROFILE_PLACEHOLDER = "Збережені пристрої"
 PROFILE_MANAGE = "⚙ Керувати збереженими…"
 
 
-FW_PERIODS = {"Від скидання": None, "1 год": 3600, "24 год": 86400, "7 днів": 604800}
+FW_PERIODS = {"1 год": 3600, "24 год": 86400, "7 днів": 604800}
 
 
 install_button_contrast()          # текст кнопок сам стає темним на світлій заливці й світлим на темній
@@ -93,6 +95,8 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_router = None
         self.fw_history_file = None
         self.fw_now = None
+        self.fw_ips_base = None                             # порушники на момент «Скинути лічильники»
+        self._fw_ips_reset_pending = False
         self._tunnel_prev = None
         self.inet_state = {"last_ok": None, "events": []}   # історія перепадів інтернету
         self.inet_samples = deque(maxlen=720)               # (час, якість 0/1/2) для графіка наявності інтернету, ~2 год
@@ -321,9 +325,8 @@ class FullMikroTikApp(ctk.CTk):
         self.inet_panel.pack(fill="x", padx=5, pady=(2, 2))
         self.mon_cards = StatRow(self.mon_live, [
             ("cpu", "CPU", ORANGE, "%", False),
-            ("ram", "RAM", "#F5C518", "%", False),
-            ("rx", "RX Download", "accent", "Mbps", True),
-            ("tx", "TX Upload", CYAN, "Mbps", True),
+            ("ram", "RAM (оперативна)", "#F5C518", "%", False),
+            ("disk", "Внутрішня пам'ять", CYAN, "%", False),
         ])
         self.mon_cards.pack(fill="x", pady=(2, 4))
 
@@ -415,7 +418,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_refresh_btn.pack(side="left", padx=5)
         self.fw_live_btn = ctk.CTkButton(fw_ctrl, text="Автооновлення (2с)", width=150, command=self.toggle_fw_live)
         self.fw_live_btn.pack(side="left", padx=5)
-        self.fw_reset_btn = ctk.CTkButton(fw_ctrl, text="Скинути лічильники", width=140, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.run_fw_reset)
+        self.fw_reset_btn = ctk.CTkButton(fw_ctrl, text="Скинути все", width=120, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.run_fw_reset)
         self.fw_reset_btn.pack(side="right", padx=5)
         fw_ctrl2 = ctk.CTkFrame(self.tab_fw_mon, fg_color="transparent")
         self._flow_frames.append(fw_ctrl2)
@@ -423,7 +426,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_view = ctk.CTkSegmentedButton(fw_ctrl2, values=["Аналітика", "Історія", "Правила"], command=self._show_fw_view)
         self.fw_view.pack(side="left", padx=5)
         self.fw_period = ctk.CTkSegmentedButton(fw_ctrl2, values=list(FW_PERIODS), command=lambda v: self._render_fw_analytics())
-        self.fw_period.set("Від скидання")
+        self.fw_period.set("1 год")
         self.fw_period.pack(side="left", padx=5)
         self.fw_clear_btn = ctk.CTkButton(fw_ctrl2, text="Очистити історію", width=130, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.clear_fw_history)
         self.fw_clear_btn.pack(side="right", padx=5)
@@ -453,7 +456,7 @@ class FullMikroTikApp(ctk.CTk):
         fw_mid = ctk.CTkFrame(self.fw_analytics_frame, fg_color="transparent")
         fw_mid.pack(fill="both", expand=True)
         fw_right = ctk.CTkFrame(fw_mid, fg_color="transparent", width=470)
-        fw_right.pack(side="right", fill="y", padx=(6, 5), pady=2)
+        fw_right.pack(side="right", fill="both", expand=True, padx=5, pady=2)   # графік прибрано: панель на всю ширину
         fw_right.pack_propagate(False)
         self.fw_right = fw_right        # порожнє місце: поверх нього лежить панель «Блокування» (до самого низу вікна)
         self.fw_block_panel = ctk.CTkFrame(self.tab_fw_mon, corner_radius=14, fg_color=_pair("surface2"))
@@ -470,7 +473,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_chart = ChartPanel(fw_mid, "Блокування", [
             {"key": "wan", "label": "WAN", "unit": "pkt", "color": ORANGE, "band": True},
             {"key": "rest", "label": "решта", "unit": "pkt", "color": "accent", "band": False}], height=1.6)
-        self.fw_chart.pack(side="left", fill="both", expand=True, padx=(5, 0), pady=2)
+        # графік «Блокування» прибрано з екрана (об'єкт лишається, щоб решта коду працювала без змін)
 
         self.fw_history_box = ctk.CTkTextbox(self.fw_history_frame, font=("Consolas", 11), wrap="none")
         self.fw_history_box.pack(fill="both", expand=True, padx=5, pady=4)
@@ -1218,8 +1221,10 @@ class FullMikroTikApp(ctk.CTk):
     def _show_monitor_cards(self, d):
         self.mon_cards.set("cpu", float(d["cpu"]))
         self.mon_cards.set("ram", float(d["ram"]))
-        self.mon_cards.set("rx", float(d["rx_mbps"]))
-        self.mon_cards.set("tx", float(d["tx_mbps"]))
+        self.mon_cards.set_detail("ram", detail_lines(d.get("ram_info")))
+        if d.get("disk_info", {}).get("total"):
+            self.mon_cards.set("disk", float(d["disk"]))
+        self.mon_cards.set_detail("disk", detail_lines(d.get("disk_info")))
 
     def _show_devices(self, counts, rows, by_ip=None):
         if by_ip is not None:
@@ -1662,9 +1667,13 @@ class FullMikroTikApp(ctk.CTk):
             self.fw_router = name
             self.fw_history_file = history_path(name)
             self.fw_samples = load_history(self.fw_history_file)
+            self.fw_ips_base = load_baseline(baseline_path(name))
         totals, top = summarize_rules(data["rules"], parse_names(self.wan_in.get()))
         lists = summarize_address_lists(data["address_list"])
         self.fw_now = (totals, top, lists)
+        if self._fw_ips_reset_pending:                # скидання натиснули до першого знімка
+            self._fw_ips_reset_pending = False
+            self._set_fw_ips_baseline()
         now = time.time()
         if should_store(self.fw_samples, now):
             self.fw_samples = add_sample(self.fw_samples, build_sample(now, totals, lists["total"]), now)
@@ -1695,7 +1704,12 @@ class FullMikroTikApp(ctk.CTk):
         shown = totals if (cumulative and totals) else sum_window(ds)
         for key in ("wan", "invalid", "input", "forward", "output"):
             self.fw_cards.set(key, shown[key] if (totals or ds) else None)
-        self.fw_cards.set("ips", lists["total"] if self.fw_now else None)
+        if self.fw_now and self.fw_ips_base is not None:
+            self.fw_cards.set_title("ips", "Нові IP-порушники")
+            self.fw_cards.set("ips", count_new_offenders(lists, self.fw_ips_base))
+        else:
+            self.fw_cards.set_title("ips", "IP-порушники")
+            self.fw_cards.set("ips", lists["total"] if self.fw_now else None)
 
         self.fw_chart.update_data([d["t"] for d in ds],
                                   {"wan": [d["wan"] for d in ds], "rest": [d["total"] - d["wan"] for d in ds]})
@@ -1743,8 +1757,36 @@ class FullMikroTikApp(ctk.CTk):
             self.log("Історію блокувань очищено.")
 
     def run_fw_reset(self):
-        table = self.fw_table_menu.get()
-        self._run_bg(lambda: (self.mt.reset_firewall_counters(table), self.log(f"Лічильники {table.upper()} скинуто."), self._fetch_fw_stats()))
+        """Одна кнопка скидає все: лічильники filter/nat/mangle/raw і відлік «IP-порушників»."""
+        if not self.is_connected:
+            show_warning(self, "Помилка", "Спочатку підключіться до роутера!")
+            return
+
+        def work():
+            done, failed = self.mt.reset_all_firewall_counters()
+            if done:
+                self.log("Лічильники скинуто: " + ", ".join(t.upper() for t in done) + ".")
+            for table, err in failed.items():
+                self.log(f"Не вдалося скинути {table.upper()}: {err}")
+            self.after(0, self._reset_fw_ips)
+            self._fetch_fw_stats()
+            self._fetch_fw_analytics()
+        self._run_bg(work)
+
+    def _reset_fw_ips(self):
+        """«IP-порушники» — це записи address-list, а не лічильник роутера, тож скидаємо їх відліком:
+        запам'ятовуємо поточних порушників і далі показуємо лише нових."""
+        if self.fw_now and self.fw_router:
+            self._set_fw_ips_baseline()
+        else:
+            self._fw_ips_reset_pending = True
+
+    def _set_fw_ips_baseline(self):
+        self.fw_ips_base = offender_keys(self.fw_now[2])
+        save_baseline(baseline_path(self.fw_router), self.fw_ips_base)
+        self.log(f"IP-порушники: відлік почато заново (до скидання було {len(self.fw_ips_base)}).")
+        if self._tab_is("Моніторинг Firewall"):
+            self._render_fw_analytics()
 
 
     def run_backup(self):

@@ -139,11 +139,16 @@ class MikroTikManager:
 
         rx_mbps = round(int(traffic.get('rx-bits-per-second', 0)) / 1_000_000, 2)
         tx_mbps = round(int(traffic.get('tx-bits-per-second', 0)) / 1_000_000, 2)
-        ram_used_pct = round((1 - int(res['free-memory']) / int(res['total-memory'])) * 100, 1)
+        from mem_format import usage
+        ram = usage(res.get('total-memory'), res.get('free-memory'))
+        disk = usage(res.get('total-hdd-space'), res.get('free-hdd-space'))
         return {
             "name": identity.get("name"),
             "cpu": res.get("cpu-load"),
-            "ram": ram_used_pct,
+            "ram": ram["pct"],
+            "ram_info": ram,
+            "disk": disk["pct"],
+            "disk_info": disk,
             "rx_mbps": rx_mbps,
             "tx_mbps": tx_mbps
         }
@@ -381,6 +386,19 @@ class MikroTikManager:
     def reset_firewall_counters(self, table="filter"):
         with self.lock:
             list(self.api(f'/ip/firewall/{table}/reset-counters-all'))
+
+    FW_TABLES = ("filter", "nat", "mangle", "raw")
+
+    def reset_all_firewall_counters(self):
+        """Скидає лічильники всіх таблиць Firewall. Повертає (скинуті, {таблиця: помилка})."""
+        done, failed = [], {}
+        for table in self.FW_TABLES:
+            try:
+                self.reset_firewall_counters(table)
+                done.append(table)
+            except Exception as e:
+                failed[table] = str(e)
+        return done, failed
 
     def deploy_template(self, template_path, context_vars):
         with open(template_path, "r", encoding="utf-8") as f:

@@ -36,6 +36,16 @@ def chart_points(samples, t0, t1, width, top, bottom):
     return [(round((t - t0) / span * width, 1), ys[q], q) for t, q in samples if t0 <= t <= t1 and q in ys]
 
 
+def smooth_curve(x0, y0, x1, y1, steps=12):
+    """Плавний перехід між рівнями (S-крива smoothstep) замість прямого кута. Чиста функція."""
+    pts = []
+    for i in range(steps + 1):
+        t = i / steps
+        k = t * t * (3 - 2 * t)
+        pts.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * k))
+    return pts
+
+
 class AvailabilityChart(tk.Canvas):
     """Графік наявності інтернету: зелена лінія — є, помаранчева — просадка, червона — немає."""
 
@@ -62,7 +72,7 @@ class AvailabilityChart(tk.Canvas):
             self.create_line(left, y, left + width, y, fill=pal["grid"], dash=(2, 4))
             self.create_text(left - 8, y, text=LEVEL_NAMES[q], anchor="e", fill=LEVEL_LINE[q], font=ui_font(9))
         if len(self.samples) < 1:
-            self.create_text(left + width / 2, h / 2, text="Графік з'явиться після перших перевірок (кожні 10 с)",
+            self.create_text(left + width / 2, h / 2, text="Графік з'явиться після перших перевірок (кожні кілька секунд)",
                              fill=pal["muted"], font=ui_font(10))
             return
         t1 = self.samples[-1][0]
@@ -70,11 +80,19 @@ class AvailabilityChart(tk.Canvas):
         pts = chart_points(self.samples, t0, t1, width, top, bottom)
         pts = [(left + x, y, q) for x, y, q in pts]
         for k, (x, y, q) in enumerate(pts):
-            if k:
-                px, py, pq = pts[k - 1]
-                self.create_line(px, py, x, py, fill=LEVEL_LINE[pq], width=3, capstyle="round")      # рівна ділянка попереднього рівня
-                if py != y:
-                    self.create_line(x, py, x, y, fill=LEVEL_LINE[q], width=3, capstyle="round")      # перехід до нового рівня
+            if not k:
+                continue
+            px, py, pq = pts[k - 1]
+            if py == y:
+                self.create_line(px, py, x, y, fill=LEVEL_LINE[q], width=3, capstyle="round")
+                continue
+            ramp = min(x - px, 40)                       # довжина плавного переходу (px)
+            start = x - ramp
+            if start > px:
+                self.create_line(px, py, start, py, fill=LEVEL_LINE[pq], width=3, capstyle="round")
+            worse = LEVEL_LINE[min(pq, q)]               # перехід фарбуємо гіршим рівнем
+            curve = [c for pt in smooth_curve(start, py, x, y) for c in pt]
+            self.create_line(*curve, fill=worse, width=3, capstyle="round", joinstyle="round", smooth=True)
         x, y, q = pts[-1]
         self.create_oval(x - 4, y - 4, x + 4, y + 4, fill=LEVEL_LINE[q], outline="")
         span = int(t1 - t0)

@@ -99,6 +99,17 @@ def summarize_address_lists(entries):
     return {"total": total, "dynamic": dynamic, "by_list": by_list, "sample": sample}
 
 
+def offender_keys(lists):
+    """Ідентифікатори записів порушників («список|адреса») — для відліку від моменту скидання."""
+    return {f"{e['list']}|{e['address']}" for e in lists.get("sample", [])}
+
+
+def count_new_offenders(lists, baseline):
+    """Скільки порушників з'явилося після скидання (записів, яких не було в baseline)."""
+    base = set(baseline or ())
+    return sum(1 for k in offender_keys(lists) if k not in base)
+
+
 def build_sample(ts, totals, ips_total):
     """Знімок для історії."""
     return {"t": float(ts), "wan": totals["wan"], "invalid": totals["invalid"], "input": totals["input"],

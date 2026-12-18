@@ -59,6 +59,7 @@ class StatCard(tk.Canvas):
         self.title, self.color, self.unit, self._good_up = title, color, unit, good_when_up
         self._prev = None
         self._text, self._delta = "-", None
+        self.detail = ""                       # дрібні рядки праворуч (напр. всього/зайнято/вільно)
         self._photo = None
         self.bind("<Configure>", lambda e: self.redraw())
 
@@ -78,6 +79,7 @@ class StatCard(tk.Canvas):
 
     def reset(self):
         self._prev = None
+        self.detail = ""
         self.set_value(None)
 
     # ---- вигляд
@@ -129,6 +131,9 @@ class StatCard(tk.Canvas):
             self.tag_lower(pill, tid)
         self.create_text(18 * s, h - 14 * s, text=self.title, anchor="sw", fill=pal["text"],
                          font=ui_font(10), tags="txt")
+        if self.detail:
+            self.create_text(w - 18 * s, h / 2, text=self.detail, anchor="e", justify="right",
+                             fill=pal["text"], font=ui_font(10), tags="txt")
 
     def apply_palette(self, mode=None):
         self.redraw()
@@ -152,6 +157,18 @@ class StatRow(ctk.CTkFrame):
 
     def set(self, key, value, show_delta=True):
         self.cards[key].set_value(value, show_delta)
+
+    def set_detail(self, key, text):
+        card = self.cards[key]
+        if card.detail != text:
+            card.detail = text
+            card._draw_texts()
+
+    def set_title(self, key, title):
+        card = self.cards[key]
+        if card.title != title:
+            card.title = title
+            card.redraw()
 
     def reset(self):
         for c in self.cards.values():
