@@ -426,8 +426,7 @@ class FullMikroTikApp(ctk.CTk):
         self.fw_view = ctk.CTkSegmentedButton(fw_ctrl2, values=["Аналітика", "Історія", "Правила"], command=self._show_fw_view)
         self.fw_view.pack(side="left", padx=5)
         self.fw_period = ctk.CTkSegmentedButton(fw_ctrl2, values=list(FW_PERIODS), command=lambda v: self._render_fw_analytics())
-        self.fw_period.set("1 год")
-        self.fw_period.pack(side="left", padx=5)
+        self.fw_period.set("7 днів")      # перемикач періоду прибрано з екрана; історія показується за тиждень
         self.fw_clear_btn = ctk.CTkButton(fw_ctrl2, text="Очистити історію", width=130, fg_color="#7A7A7A", hover_color="#5A5A5A", command=self.clear_fw_history)
         self.fw_clear_btn.pack(side="right", padx=5)
         self.fw_export_btn = ctk.CTkButton(fw_ctrl2, text="Експорт CSV", width=110, command=self.export_fw_history)
@@ -1700,8 +1699,7 @@ class FullMikroTikApp(ctk.CTk):
             totals, top, lists = self.fw_now
         else:
             totals, top, lists = None, [], summarize_address_lists([])
-        cumulative = FW_PERIODS[self.fw_period.get()] is None
-        shown = totals if (cumulative and totals) else sum_window(ds)
+        shown = totals if totals else sum_window(ds)      # картки рахують від останнього «Скинути все»
         for key in ("wan", "invalid", "input", "forward", "output"):
             self.fw_cards.set(key, shown[key] if (totals or ds) else None)
         if self.fw_now and self.fw_ips_base is not None:
